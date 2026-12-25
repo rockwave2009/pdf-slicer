@@ -1,0 +1,18 @@
+{
+  "name": "pdf-slicer",
+  "version": "1.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "PDF 页面截取器：在浏览器本地挑选页面，合并导出新 PDF 或逐页打包 ZIP",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "./start.sh",
+    "stop": "./stop.sh",
+    "test": "node --test tests/range.test.mjs",
+    "test:e2e": "node tests/e2e.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

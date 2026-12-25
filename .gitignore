@@ -1,0 +1,12 @@
+# 运行时文件
+.run/
+
+# 本地工作记录
+.workbuddy/
+
+# 测试产物（截图、下载、测试 PDF、临时 Chrome profile）
+.test/
+
+# 系统与依赖
+.DS_Store
+node_modules/

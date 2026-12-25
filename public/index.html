@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PDF 页面截取器：在浏览器本地挑选页面，合并导出新 PDF，或每页单独打包成 ZIP；支持把左右对开的扫描页沿中缝切成两页。文件不上传。">
+  <meta name="theme-color" content="#f3efe6">
+  <title>PDF 页面截取器 · 本地截取、拆分 PDF 页面</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./" aria-label="PDF 页面截取器">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="40" height="40" fill="none">
+            <rect width="40" height="40" rx="11" fill="#D9482B"/>
+            <path d="M13 9.5h9.2L28 15.3V29a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 12 29V11a1.5 1.5 0 0 1 1-1.5Z" fill="#FFFDF8"/>
+            <path d="M22 9.5v5a1 1 0 0 0 1 1h5" fill="#F6C9BB"/>
+            <path d="M15.5 20h9M15.5 24.2h6" stroke="#D9482B" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">PDF 页面截取器</span>
+          <span class="brand-sub">LOCAL PDF SLICER</span>
+        </span>
+      </a>
+      <div class="privacy-pill" title="PDF 的解析、预览和导出全部在你的浏览器里完成">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+          <rect x="4.2" y="8.6" width="11.6" height="8" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M6.8 8.6V6.5a3.2 3.2 0 0 1 6.4 0v2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="10" cy="12.6" r="1.2" fill="currentColor"/>
+        </svg>
+        <span>本地处理 · 文件不上传</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="app">
+    <!-- ============================ 欢迎页 ============================ -->
+    <section id="empty-view" class="empty-view" aria-labelledby="hero-title">
+      <div class="hero-card">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span></span> 本地 · 无损 · 不上传</p>
+          <h1 id="hero-title">从 PDF 里，<em>截取</em><br>你需要的页面。</h1>
+          <p class="hero-lead">挑出想要的页码，几秒钟合并成一份新 PDF；也可以把每一页单独拆出来，打包带走。左右对开的扫描页，还能沿中缝一分为二。版式、文字和清晰度都保持原样。</p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="pick-btn">
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+                <path d="M10 13.5V3.8m0 0L6.2 7.6M10 3.8l3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M3.5 12.8v1.9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              选择 PDF 文件
+            </button>
+            <span class="hero-hint">或拖入文件，支持 ⌘V 粘贴</span>
+          </div>
+        </div>
+
+        <button type="button" class="hero-drop" id="drop-button" aria-label="拖入或点击选择 PDF 文件">
+          <span class="drop-art" aria-hidden="true">
+            <span class="sheet sheet-back"></span>
+            <span class="sheet sheet-mid"></span>
+            <span class="sheet sheet-front">
+              <span class="sheet-fold"></span>
+              <span class="sheet-label">PDF</span>
+              <span class="sheet-line w-70"></span>
+              <span class="sheet-line w-90"></span>
+              <span class="sheet-line w-55"></span>
+              <span class="sheet-line w-80"></span>
+              <span class="sheet-line w-40"></span>
+              <span class="sheet-cut"></span>
+            </span>
+            <span class="scissor-badge">
+              <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+                <circle cx="8.2" cy="20" r="3.2" stroke="currentColor" stroke-width="1.9"/>
+                <circle cx="19.8" cy="20" r="3.2" stroke="currentColor" stroke-width="1.9"/>
+                <path d="M10.5 17.4 19.3 4M17.5 17.4 8.7 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </span>
+          <span class="drop-title">把 PDF 拖到这里</span>
+          <span class="drop-sub">或点击选择文件 · 最大 500 MB</span>
+        </button>
+      </div>
+
+      <ol class="steps" aria-label="使用步骤">
+        <li class="step-card">
+          <span class="step-no">01</span>
+          <div class="step-body">
+            <h2>点选页面</h2>
+            <p>点击缩略图选中或取消，按住 <kbd>Shift</kbd> 点击可以连选一段。</p>
+          </div>
+          <div class="step-visual" aria-hidden="true">
+            <span class="mini-page on">1</span>
+            <span class="mini-page on">2</span>
+            <span class="mini-page">3</span>
+            <span class="mini-page on">4</span>
+          </div>
+        </li>
+        <li class="step-card">
+          <span class="step-no">02</span>
+          <div class="step-body">
+            <h2>输入页码范围</h2>
+            <p>输入 <code>1-3, 5, 8-12</code> 批量选择；<code>3-</code> 表示第 3 页到末尾。</p>
+          </div>
+          <div class="step-visual" aria-hidden="true">
+            <span class="mini-input">1-3, 5, 8-12</span>
+          </div>
+        </li>
+        <li class="step-card">
+          <span class="step-no">03</span>
+          <div class="step-body">
+            <h2>导出新 PDF</h2>
+            <p>合并成一份新 PDF，或每页单独拆开打包成 ZIP，全程在本机完成。</p>
+          </div>
+          <div class="step-visual" aria-hidden="true">
+            <span class="mini-file">新 PDF</span>
+            <span class="mini-arrow">→</span>
+            <span class="mini-tray">
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
+                <path d="M10 3.5v9m0 0 3.2-3.2M10 12.5 6.8 9.3M4 15.5h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- ============================ 工作区 ============================ -->
+    <section id="workspace" class="workspace" hidden aria-label="页面截取工作区">
+      <aside class="sidebar" aria-label="截取设置">
+        <div class="panel file-panel">
+          <span class="file-icon" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+              <path d="M7 4.5h11l7 7V26a1.5 1.5 0 0 1-1.5 1.5h-16A1.5 1.5 0 0 1 6 26V6a1.5 1.5 0 0 1 1-1.5Z" fill="#FBE6DF" stroke="#D9482B" stroke-width="1.5"/>
+              <path d="M18 4.5v6a1 1 0 0 0 1 1h6" stroke="#D9482B" stroke-width="1.5"/>
+              <path d="M10.5 16h11M10.5 19.5h11M10.5 23h6.5" stroke="#D9482B" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <div class="file-info">
+            <p class="file-name" id="file-name">document.pdf</p>
+            <p class="file-meta"><span id="file-meta">共 0 页 · 0 KB</span><span class="dot">·</span><span>PDF</span></p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="change-file-btn">更换</button>
+        </div>
+
+        <div class="panel">
+          <div class="panel-heading">
+            <span class="eyebrow">01</span>
+            <h2>选择页面</h2>
+          </div>
+
+          <label class="field-label" for="range-input">页码或范围</label>
+          <div class="range-row">
+            <input type="text" id="range-input" class="text-input" placeholder="如 1-3, 5, 8-12" autocomplete="off" spellcheck="false" inputmode="text" aria-describedby="range-error range-help">
+            <button type="button" class="btn btn-dark" id="apply-range-btn">应用</button>
+          </div>
+          <p class="field-error" id="range-error" role="alert" hidden></p>
+          <p class="field-help" id="range-help">用逗号分隔，连字符表示区间；<code>3-</code> 到末尾，<code>-5</code> 从开头取 5 页。</p>
+
+          <div class="quick-actions" role="group" aria-label="快速选择">
+            <button type="button" class="chip-btn" data-action="all">全选</button>
+            <button type="button" class="chip-btn" data-action="invert">反选</button>
+            <button type="button" class="chip-btn" data-action="none">清空</button>
+          </div>
+
+          <div class="selection-box" aria-live="polite">
+            <div class="selection-count">
+              <span class="selection-number" id="selected-count">0</span>
+              <span class="selection-label">已选页数 <span class="selection-total">/ 共 <span id="total-count">0</span> 页</span></span>
+            </div>
+            <p class="selection-ranges" id="selected-ranges">尚未选择页面</p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-heading">
+            <span class="eyebrow">02</span>
+            <h2>导出设置</h2>
+          </div>
+
+          <span class="field-label" id="mode-label">导出方式</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+            <label class="segment">
+              <input type="radio" name="export-mode" value="merge" checked>
+              <span>合并成 1 个 PDF</span>
+            </label>
+            <label class="segment">
+              <input type="radio" name="export-mode" value="split">
+              <span>每页单独（ZIP）</span>
+            </label>
+          </div>
+
+          <div class="split-box" id="split-box">
+            <label class="switch split-switch" for="split-toggle">
+              <input type="checkbox" id="split-toggle">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span class="switch-label">每页左右切成两页</span>
+            </label>
+            <div class="split-controls" id="split-controls" hidden>
+              <div class="split-slider-head">
+                <label for="split-slider">选中页的统一分割线</label>
+                <output id="split-slider-value" for="split-slider">50%</output>
+              </div>
+              <input type="range" id="split-slider" class="split-slider" min="20" max="80" step="1" value="50" aria-label="选中页的统一分割线位置">
+              <div class="split-actions">
+                <button type="button" class="text-btn" id="split-auto-btn">自动识别中缝</button>
+                <button type="button" class="text-btn" id="split-center-btn">全部重置为 50%</button>
+              </div>
+              <p class="field-help split-help">已尝试自动寻找每页中缝。可在缩略图上拖动分割线单独微调，双击恢复自动。</p>
+            </div>
+          </div>
+
+          <label class="field-label" for="filename-input">文件名</label>
+          <div class="filename-field">
+            <input type="text" id="filename-input" class="text-input" autocomplete="off" spellcheck="false" maxlength="120" placeholder="PDF截取结果">
+            <span class="filename-ext" id="filename-ext">.pdf</span>
+          </div>
+          <p class="field-help" id="export-hint">只包含选中的页面，保持原来的先后顺序。</p>
+
+          <button type="button" class="btn btn-primary btn-block btn-export" id="export-btn" disabled>
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="19" height="19" fill="none">
+                <path d="M10 3.5v9m0 0 3.2-3.2M10 12.5 6.8 9.3M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span id="export-btn-label">导出新 PDF</span>
+          </button>
+          <p class="local-note">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M10 2.5 16 5v4.6c0 3.7-2.4 6.4-6 7.9-3.6-1.5-6-4.2-6-7.9V5l6-2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              <path d="m7.4 10 1.8 1.8 3.4-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            全程在浏览器本地完成，不会上传文件
+          </p>
+        </div>
+      </aside>
+
+      <section class="pages-area" aria-labelledby="pages-title">
+        <div class="pages-toolbar">
+          <div class="toolbar-copy">
+            <h2 id="pages-title">页面预览</h2>
+            <p>点击页面可选中 / 取消，按住 <kbd>Shift</kbd> 点击可连选一段。</p>
+          </div>
+          <label class="switch" for="only-selected">
+            <input type="checkbox" id="only-selected">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-label">只看已选</span>
+          </label>
+        </div>
+        <div id="pages-grid" class="pages-grid"></div>
+        <div id="only-selected-empty" class="grid-empty" hidden>
+          <span class="empty-mark">0</span>
+          <p><strong>还没有选中任何页面</strong></p>
+          <p>先关闭「只看已选」或在上方选几页，预览就会出现在这里。</p>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>PDF 页面截取器 <span class="dot">·</span> 轻量本地工具 <span class="dot">·</span> 由 pdf-lib、PDF.js 与 fflate 驱动</p>
+  </footer>
+
+  <!-- 拖放提示 -->
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-overlay-card">
+      <span class="drop-overlay-icon">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="none">
+          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <strong>松开鼠标，载入 PDF</strong>
+      <span>当前文件会被替换</span>
+    </div>
+  </div>
+
+  <!-- 加载 / 导出遮罩 -->
+  <div id="busy-overlay" class="busy-overlay" hidden role="alert" aria-live="assertive">
+    <div class="busy-card">
+      <span class="busy-spinner" aria-hidden="true"></span>
+      <strong id="busy-title">正在载入 PDF…</strong>
+      <span id="busy-detail">请稍候</span>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+
+  <script src="vendor/pdf-lib.min.js"></script>
+  <script src="vendor/pdf.min.js"></script>
+  <script src="vendor/fflate.min.js"></script>
+  <script src="range.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
