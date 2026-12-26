@@ -13,3 +13,15 @@ node_modules/
 
 # Pro 授权签发用的本地密钥（切勿提交）
 .license-keys/
+
+# 构建产物（混淆发布版 / 桌面打包 / 本地缓存）
+dist/
+release/
+.build/
+.cache/
+
+# 构建产物（混淆发布版 / 桌面打包 / 本地缓存）
+dist/
+release/
+.build/
+.cache/

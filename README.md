@@ -26,6 +26,7 @@
 - **懒加载缩略图**：页面较多时只渲染可视区域附近的页面，不卡首屏
 - **拖放 / 粘贴**：把 PDF 拖进窗口，或复制文件后在页面里按 `⌘V` 即可载入
 - **响应式界面**：桌面、平板、手机宽度都可用
+- **桌面版 App（可选）**：同一套界面可打包成 Electron 桌面应用（`npm run build:desktop`），双击即用、不需要 Node.js 和浏览器；导出文件自动存入系统「下载」文件夹
 
 | 工作区（合并模式） | 只看已选（逐页拆分模式） |
 | --- | --- |
@@ -142,6 +143,7 @@ cd pdf-slicer
 ## 环境要求
 
 - 运行：macOS / Linux / Windows 均可，**Node.js 18+**（只用内置模块，不需要 `npm install`）
+- 构建发布版 / 桌面 App：先执行一次 `npm install` 安装开发依赖（`esbuild`、`electron`、`@electron/packager`，仅构建时使用）
 - 浏览器：近两年的 Chrome / Edge / Safari / Firefox（本项目在 Chrome 上做了完整自动化验证）
 - 端到端测试：本机需安装 Google Chrome，Node.js 22+（用到内置 `WebSocket`），macOS 的 `unzip` 命令用于校验 ZIP
 
@@ -218,6 +220,8 @@ cd pdf-slicer
 - [x] Pro 书签拆分：二级目录 15 份（同页去重、不含三级），全部层级 16 份（三级书签「1.3.1 闭区间定理」单独成册）；回到一级目录导出 12 份 PDF（逐份直接下载、不产生 ZIP），每份保留区间内原书签（含三级嵌套与页码换算），前置页不写空 `/Outlines`
 - [x] 手机 390px：书签面板与 Pro 弹窗无横向溢出，弹窗完整落在视口内
 - [x] 浏览器控制台全程无错误
+- [x] 混淆发布版 `dist/`：`PDF_SLICER_PUBLIC_DIR=dist npm run test:e2e` 全量通过（合并、逐页 ZIP、左右分割、书签拆分、Pro 授权与保留原书签全部断言，证明压缩混淆未破坏功能）
+- [x] 桌面 App（macOS x64，Electron 45.8.2）：启动后自动加载本地界面、`PdfPro` / `PdfRange` 就绪、无横向溢出与控制台错误；粘贴离线授权码可激活 Pro 并写入应用本地存储，重载后仍保持 Pro 状态；`npm run build:desktop` 产出 `release/PDF Slicer-1.3.0-mac-x64.zip`
 
 > 截图与测试产物在 `.test/`（已加入 `.gitignore`，可随时重新生成）。
 
@@ -279,16 +283,67 @@ node tools/issue-license.mjs "李四" --days 365                  # 带有效期
 
 ---
 
+## 发布与商业化
+
+### 1. 许可证变更（v1.3.0 起）
+
+- v1.2.1 及更早版本以 MIT 发布；**自 v1.3.0 起改用 [LICENSE](LICENSE) 的自定义许可**：个人非商业用途免费，商业用途（售卖、转授权、打包进付费产品 / 服务、企业内部经营使用、按次收费代处理等）需取得作者书面授权。
+- 已发布的 MIT 旧版本无法撤回授权；新版本起按新许可约束。
+- 商业授权、桌面版 license、按次代处理与定制开发的价格 / 交付模板见 [COMMERCIAL.md](COMMERCIAL.md)（发布前请把里面的联系方式与价格替换成你的真实信息）。
+
+### 2. 仓库转 private
+
+在 GitHub 仓库页 → **Settings** → 拉到底部 **Danger Zone** → **Change visibility** → **Make private**。注意：
+
+- 转 private 前确认没有 fork：已有的 fork 副本无法收回；
+- 转 private 后 **GitHub Pages 需要付费的 GitHub Pro 才能发布**；要继续免费托管发布版，用 **Cloudflare Pages** 连接私有仓库，构建命令 `npm run build`、输出目录 `dist`（免费额度足够）；
+- 也可只把 `dist/` 上传到任何静态托管：`public/` 源码不再公开。
+
+### 3. 混淆发布版
+
+```bash
+npm install          # 只需一次：esbuild / electron / @electron/packager
+npm run build        # public/ → dist/：app.js / pro.js / range.js 压缩 + 混淆标识符，vendor 与静态资源原样复制
+npm run start:dist   # 等价于 PDF_SLICER_PUBLIC_DIR=dist node server.js
+```
+
+- `dist/` 已被 `.gitignore` 忽略，只留本地 / 用于部署；不生成 sourcemap。
+- 混淆后体积：app.js 76.9 KB → 42.0 KB、pro.js 15.1 KB → 6.1 KB、range.js 11.0 KB → 4.6 KB（约 -45% ~ -59%）。
+- 验证：`PDF_SLICER_PUBLIC_DIR=dist npm run test:e2e` 用同一套全量 E2E 断言检查混淆版。
+- 说明：混淆提高的是「顺手改代码」的门槛，不是强防破解；真正的护城河是授权码签发、持续更新与渠道。
+
+### 4. 桌面 App（Electron）
+
+```bash
+npm run build:desktop    # 构建 dist → 组装 .build/desktop-app → 打包 release/PDF Slicer-<版本>-mac-<架构>.zip
+```
+
+- 产物：macOS 为 `release/PDF Slicer-1.3.0-mac-x64.zip`（约 124 MB，内含 .app）；Windows 在 Windows 机器上执行同命令即可产出 win 包。
+- 桌面版主进程 `desktop/main.js` 启动只监听 `127.0.0.1` 的静态服务（服务 `dist/`）再用独立窗口打开；下载文件自动保存到系统「下载」文件夹（菜单「帮助 → 打开下载文件夹」），重名自动加 `(1)`。
+- Pro 授权沿用同一套离线 ECDSA 授权码，激活状态存在应用数据目录；桌面版界面与浏览器版完全一致。
+- 首次打包会从 npmmirror 镜像下载约 120 MB 的 Electron 二进制，缓存在 `.cache/electron-zips/`（已忽略）；Node 直连 GitHub 不稳定时不会再卡住。
+- 未做代码签名 / 公证：macOS 首次打开可能提示「无法验证开发者」，右键 → 打开即可；对外售卖建议后续补 Apple Developer 签名（需付费）。
+
+### 5. 卖法
+
+- **打包桌面 App 卖 license**：卖 `release/*.zip` + 授权码，买家双击安装、粘贴授权码解锁 Pro（见 COMMERCIAL.md 第二节）。
+- **按次代处理**：不想装软件的用户，发 PDF 与拆分要求，按份收费并返回结果（见 COMMERCIAL.md 第三节）。
+- **定制开发**：固定格式试卷拆分、批量命名、接入业务系统等（见 COMMERCIAL.md 第四节）。
+- 弹窗里的购买链接由 `public/pro.js` 顶部 `PURCHASE_URL` 控制，改成你的商品页即可。
+
+---
+
 ## 目录结构
 
 ```
 pdf-slicer/
 ├── server.js                  # 本地静态服务（Node 内置模块，监听 127.0.0.1）
-├── package.json               # scripts: start / stop / test / test:e2e
+├── package.json               # scripts: start / stop / build / build:desktop / test / test:e2e
 ├── start.sh                   # 启动（幂等；exec 绝对路径 node server.js）
 ├── stop.sh                    # 停止（按 pid 精确结束 + 绝对路径兜底）
 ├── README.md
-├── LICENSE                    # MIT
+├── LICENSE                    # 自定义许可：个人非商业免费，商业用途需授权（v1.3.0 起）
+├── COMMERCIAL.md              # 商业授权 / 桌面版 license / 按次代处理 / 定制开发模板
 ├── .gitignore
 ├── .run/server.pid            # 运行时生成：第一行 PID、第二行端口
 ├── public/
@@ -306,9 +361,17 @@ pdf-slicer/
 │       ├── standard_fonts/    # PDF.js 标准字体资源
 │       ├── fflate.min.js      # 0.8.2，MIT
 │       └── LICENSE*.txt
+├── desktop/
+│   └── main.js                # Electron 桌面版主进程（本地静态服务 + 窗口 + 下载保存）
 ├── tools/
 │   ├── license-keygen.mjs     # 生成 Pro 授权用的 ECDSA 密钥对（写入 .license-keys/）
-│   └── issue-license.mjs      # 用本机私钥签发 Pro 授权码
+│   ├── issue-license.mjs      # 用本机私钥签发 Pro 授权码
+│   ├── build-dist.mjs         # 混淆发布版构建：public/ → dist/
+│   └── build-desktop.mjs      # 桌面 App 打包：dist → Electron .app → zip
+├── dist/                      # 混淆发布版（构建生成，已忽略）
+├── release/                   # 桌面安装包（构建生成，已忽略）
+├── .cache/                    # Electron 二进制缓存（构建生成，已忽略）
+├── .build/                    # 桌面打包暂存目录（构建生成，已忽略）
 ├── .license-keys/             # 本地密钥（运行时生成，已忽略，不入库）
 └── tests/
     ├── range.test.mjs         # 页码 / 分割几何等纯函数单测
@@ -316,14 +379,14 @@ pdf-slicer/
     └── e2e.mjs                # 无头 Chrome 端到端测试
 ```
 
-`vendor/` 下的库都已落在项目里，离线也能用；不需要联网加载 CDN，也不需要 `node_modules`。
+`vendor/` 下的库都已落在项目里，离线也能用；不需要联网加载 CDN。运行与测试不需要 `node_modules`，只有构建混淆发布版 / 桌面 App 时才需要 `npm install`（devDependencies：`esbuild`、`electron`、`@electron/packager`）。
 
 ---
 
 ## 常见问题
 
-**为什么导出时浏览器提示「已阻止自动下载」？**
-在导出完成前不要关闭或刷新页面；如果浏览器地址栏出现下载拦截图标，选择「始终允许此站点下载」即可。本工具每次导出只触发一次下载。
+**为什么导出时浏览器提示「已阻止自动下载」/「允许下载多个文件」？**
+合并导出、逐页 ZIP 只触发一次下载；书签拆分是逐份直接下载多个 PDF，Chrome / Edge 会弹窗询问「允许此网站下载多个文件？」，点允许即可。在导出完成前不要关闭或刷新页面；被拦截的文件可点提示条的「再次下载」，或在地址栏下载图标里放行。
 
 **换了端口后书签还能用吗？**
 可以，端口只影响本次启动的访问地址；`.run/server.pid` 第二行始终是最新端口，`start.sh` 也会打印实际地址。
@@ -353,6 +416,8 @@ pdf-slicer/
 
 ## 许可证
 
-本项目以 [MIT License](LICENSE) 开源，可自由使用、修改、分发与商用，请保留版权声明与许可证文本。
+自 **v1.3.0** 起，本项目采用 [LICENSE](LICENSE) 中的自定义许可：**个人非商业用途免费**（学习、教学、研究等），**商业用途需取得作者书面授权**——包括出售 / 转授权、打包进付费产品 / 服务、企业内部经营使用、按次收费代处理，以及删除或篡改版权声明与 Pro 授权校验机制。v1.2.1 及更早版本曾以 MIT 许可发布，已发布的旧版本仍适用 MIT。
 
-随项目分发的第三方库版权归各自作者所有，许可证文本见 `public/vendor/LICENSE*.txt`。
+商业授权、桌面版 license、按次代处理与定制开发说明见 [COMMERCIAL.md](COMMERCIAL.md)。
+
+随项目分发的第三方库（pdf-lib、PDF.js、fflate 等）版权归各自作者所有，仍适用其原有许可，许可证文本见 `public/vendor/LICENSE*.txt`。

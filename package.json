@@ -1,18 +1,26 @@
 {
   "name": "pdf-slicer",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "PDF 页面截取器：在浏览器本地挑选页面合并 / 逐页导出，支持左右对开切分与按目录书签自动拆分（Pro）",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "./start.sh",
     "stop": "./stop.sh",
+    "build": "node tools/build-dist.mjs",
+    "build:desktop": "node tools/build-desktop.mjs",
+    "start:dist": "PDF_SLICER_PUBLIC_DIR=dist node server.js",
     "test": "node --test tests/range.test.mjs tests/pro.test.mjs",
     "test:e2e": "node tests/e2e.mjs"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2"
   }
 }

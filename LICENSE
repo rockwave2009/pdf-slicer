@@ -1,21 +1,43 @@
-MIT License
+PDF Slicer（pdf-slicer）许可协议
+版本 1.0 · 2026-12-26
 
-Copyright (c) 2026 wangjun
+Copyright (c) 2026 wangjun. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+本协议适用于 pdf-slicer 项目（含源代码、构建产物、桌面应用与随附文档，下称“本软件”）自 v1.3.0 起的各版本。
+本软件的旧版本曾以 MIT 许可证公开发布，已发布的旧版本仍适用其原有的 MIT 许可；自 v1.3.0 起，本软件按下述条款授权。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+一、免费许可（个人非商业用途）
+在遵守本协议的前提下，你被允许免费：
+1. 下载、安装、运行本软件，用于个人学习、教学、研究等非商业目的；
+2. 查看源代码或构建产物，为个人非商业用途进行修改；
+3. 将本软件的未修改副本转发给他人用于其个人非商业用途，但须完整保留本协议与所有版权声明。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+二、商业用途需取得授权
+未经作者书面授权，不得将本软件用于任何商业目的，包括但不限于：
+1. 出售、出租、许可或转授权本软件及其修改版本；
+2. 将本软件作为付费产品 / 付费服务的全部或一部分，或用于向他人收费；
+3. 在企业、机构内部作为生产经营工具使用；
+4. 以本软件为基础提供按次、按量收费的对外处理服务。
+商业授权（Pro 授权码、桌面版 license、批量授权、定制开发等）请联系作者。
+
+三、禁止行为
+1. 不得删除或篡改本软件中的版权声明、许可协议与 Pro 授权校验机制；
+2. 不得将本软件或其实质部分以其他名义重新发布；
+3. 不得利用本软件从事违反法律法规的活动。
+
+四、第三方组件
+本软件随包分发 pdf-lib（MIT）、PDF.js（Apache-2.0）、fflate（MIT）等第三方组件，其版权归各自作者所有，
+许可证文本见 public/vendor/LICENSE*.txt；该等组件不受本协议限制，使用本软件时应同时遵守其许可。
+
+五、免责声明
+本软件按“现状”提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性与非侵权担保。
+在任何情况下，作者不对因使用本软件产生的任何索赔、损害或其他责任负责。
+
+六、协议终止
+违反本协议任一条款的，你的免费许可自动终止；如需继续使用，应停止使用并删除所有副本，或联系作者取得商业授权。
+
+English summary (for reference only; the Chinese text prevails):
+Starting with v1.3.0, pdf-slicer is free for personal, non-commercial use only. Commercial use — including selling,
+sublicensing, bundling into paid products or services, or use by for-profit organizations — requires a written
+commercial license from the author. Earlier releases published under the MIT License remain under MIT. Third-party
+components remain under their respective licenses. The software is provided "AS IS", without warranty of any kind.

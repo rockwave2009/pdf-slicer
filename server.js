@@ -13,14 +13,15 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_ROOT = path.resolve(__dirname, 'public');
+// 默认服务 public/；构建混淆发布版或桌面 App 时可用环境变量 / 参数指向 dist/
+let PUBLIC_ROOT = path.resolve(process.env.PDF_SLICER_PUBLIC_DIR || path.join(__dirname, 'public'));
 const RUN_DIR = path.join(__dirname, '.run');
 const PID_FILE = path.join(RUN_DIR, 'server.pid');
 const HOST = '127.0.0.1';
 const BASE_PORT = Number.parseInt(process.env.PDF_SLICER_PORT || process.env.PORT || '4380', 10) || 4380;
 const MAX_PORT_TRIES = 100;
 const APP_NAME = 'PDF 页面截取器';
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -204,6 +205,35 @@ function handleRequest(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 可编程启动（供桌面 App / 测试调用）：不写 pid、不自动开浏览器        */
+/* ------------------------------------------------------------------ */
+
+export function startStaticServer({ port = 0, host = HOST, publicDir = '' } = {}) {
+  if (publicDir) PUBLIC_ROOT = path.resolve(publicDir);
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handleRequest);
+    const onError = (err) => reject(err);
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      const address = server.address();
+      const actualPort = typeof address === 'object' && address ? address.port : port;
+      resolve({
+        server,
+        host,
+        port: actualPort,
+        url: `http://${host}:${actualPort}`,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => done());
+            if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+          }),
+      });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 启动与退出                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -289,10 +319,22 @@ function startListening(port, skippedPorts) {
   });
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGHUP', () => shutdown('SIGHUP'));
-process.on('exit', removeOwnPidFile);
+// 仅当直接作为命令行入口运行时才启动服务；被桌面 App import 时只导出 startStaticServer
+const isEntryPoint = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
 
-process.stdout.on('error', () => {});
-startListening(BASE_PORT, []);
+if (isEntryPoint) {
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGHUP', () => shutdown('SIGHUP'));
+  process.on('exit', removeOwnPidFile);
+
+  process.stdout.on('error', () => {});
+  startListening(BASE_PORT, []);
+}
