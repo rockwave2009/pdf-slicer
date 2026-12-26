@@ -10,3 +10,6 @@
 # 系统与依赖
 .DS_Store
 node_modules/
+
+# Pro 授权签发用的本地密钥（切勿提交）
+.license-keys/

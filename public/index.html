@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="PDF 页面截取器：在浏览器本地挑选页面，合并导出新 PDF，或每页单独打包成 ZIP；支持把左右对开的扫描页沿中缝切成两页。文件不上传。">
+  <meta name="description" content="PDF 页面截取器：在浏览器本地挑选页面，合并导出新 PDF，或每页单独打包成 ZIP；支持把左右对开的扫描页沿中缝切成两页，还能按目录书签自动拆成多份 PDF（Pro）。文件不上传。">
   <meta name="theme-color" content="#f3efe6">
   <title>PDF 页面截取器 · 本地截取、拆分 PDF 页面</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -28,13 +28,19 @@
           <span class="brand-sub">LOCAL PDF SLICER</span>
         </span>
       </a>
-      <div class="privacy-pill" title="PDF 的解析、预览和导出全部在你的浏览器里完成">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
-          <rect x="4.2" y="8.6" width="11.6" height="8" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
-          <path d="M6.8 8.6V6.5a3.2 3.2 0 0 1 6.4 0v2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="10" cy="12.6" r="1.2" fill="currentColor"/>
-        </svg>
-        <span>本地处理 · 文件不上传</span>
+      <div class="header-actions">
+        <button type="button" class="pro-entry" id="pro-btn" aria-haspopup="dialog" aria-controls="pro-modal" aria-label="解锁 Pro">
+          <span class="pro-entry-badge" aria-hidden="true">PRO</span>
+          <span id="pro-btn-label">解锁 Pro</span>
+        </button>
+        <div class="privacy-pill" title="PDF 的解析、预览和导出全部在你的浏览器里完成">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+            <rect x="4.2" y="8.6" width="11.6" height="8" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M6.8 8.6V6.5a3.2 3.2 0 0 1 6.4 0v2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="10" cy="12.6" r="1.2" fill="currentColor"/>
+          </svg>
+          <span>本地处理 · 文件不上传</span>
+        </div>
       </div>
     </div>
   </header>
@@ -46,7 +52,7 @@
         <div class="hero-copy">
           <p class="hero-kicker"><span></span> 本地 · 无损 · 不上传</p>
           <h1 id="hero-title">从 PDF 里，<em>截取</em><br>你需要的页面。</h1>
-          <p class="hero-lead">挑出想要的页码，几秒钟合并成一份新 PDF；也可以把每一页单独拆出来，打包带走。左右对开的扫描页，还能沿中缝一分为二。版式、文字和清晰度都保持原样。</p>
+          <p class="hero-lead">挑出想要的页码，几秒钟合并成一份新 PDF；也可以把每一页单独拆出来，打包带走。左右对开的扫描页，还能沿中缝一分为二；带目录书签的文档，可以按章节自动拆成多份。版式、文字和清晰度都保持原样。</p>
           <div class="hero-actions">
             <button type="button" class="btn btn-primary btn-lg" id="pick-btn">
               <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
@@ -183,14 +189,18 @@
           </div>
 
           <span class="field-label" id="mode-label">导出方式</span>
-          <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+          <div class="segmented segmented-3" role="radiogroup" aria-labelledby="mode-label">
             <label class="segment">
               <input type="radio" name="export-mode" value="merge" checked>
-              <span>合并成 1 个 PDF</span>
+              <span title="合并成 1 个 PDF">合并 PDF</span>
             </label>
             <label class="segment">
               <input type="radio" name="export-mode" value="split">
-              <span>每页单独（ZIP）</span>
+              <span title="每页单独打包成 ZIP">逐页 ZIP</span>
+            </label>
+            <label class="segment">
+              <input type="radio" name="export-mode" value="bookmark">
+              <span title="按目录书签拆成多份 PDF，打包成 ZIP">书签 ZIP</span>
             </label>
           </div>
 
@@ -211,6 +221,47 @@
                 <button type="button" class="text-btn" id="split-center-btn">全部重置为 50%</button>
               </div>
               <p class="field-help split-help">已尝试自动寻找每页中缝。可在缩略图上拖动分割线单独微调，双击恢复自动。</p>
+            </div>
+          </div>
+
+          <div class="bookmark-box" id="bookmark-box" hidden>
+            <div class="bookmark-head">
+              <div>
+                <p class="bookmark-title">按目录书签自动拆分</p>
+                <p class="bookmark-sub">每个书签起始页另起一份 PDF，文件名就是章节标题。</p>
+              </div>
+              <span class="pro-badge">PRO</span>
+            </div>
+            <p class="bookmark-state" id="bookmark-state" aria-live="polite">正在读取目录…</p>
+            <div class="bookmark-controls" id="bookmark-controls" hidden>
+              <div class="bookmark-row">
+                <label class="field-label" for="bookmark-depth">拆分到</label>
+                <select id="bookmark-depth" class="select-input" aria-label="拆分到哪一级目录">
+                  <option value="1">一级目录</option>
+                  <option value="2">二级目录（含一级）</option>
+                  <option value="0">全部层级</option>
+                </select>
+              </div>
+              <label class="switch bookmark-switch" for="bookmark-keep-outline">
+                <input type="checkbox" id="bookmark-keep-outline">
+                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                <span class="switch-label">保留每份文件的原书签 <span class="pro-inline">PRO</span></span>
+              </label>
+              <label class="switch bookmark-switch" for="bookmark-preface">
+                <input type="checkbox" id="bookmark-preface" checked>
+                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                <span class="switch-label">第一个书签之前的页面单独成册</span>
+              </label>
+              <div class="bookmark-list-head">
+                <span id="bookmark-summary">已选 0 / 共 0 份</span>
+                <span class="bookmark-list-actions">
+                  <button type="button" class="text-btn" id="bookmark-select-all">全选</button>
+                  <button type="button" class="text-btn" id="bookmark-select-none">清空</button>
+                </span>
+              </div>
+              <div class="bookmark-list" id="bookmark-list" role="group" aria-label="拆分章节列表"></div>
+              <p class="bookmark-hint" id="bookmark-hint" hidden></p>
+              <button type="button" class="pro-upsell-btn" id="bookmark-upsell-btn" hidden>解锁 Pro，不限份数并保留原书签</button>
             </div>
           </div>
 
@@ -288,6 +339,42 @@
     </div>
   </div>
 
+  <!-- Pro 授权弹窗 -->
+  <div id="pro-modal" class="modal-overlay" hidden>
+    <div class="modal-card pro-modal-card" role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
+      <button type="button" class="modal-close" id="pro-modal-close" aria-label="关闭">×</button>
+      <span class="pro-modal-kicker">PDF 页面截取器 · PRO</span>
+      <h2 id="pro-modal-title">解锁按书签批量拆分</h2>
+      <p class="pro-modal-lead">一次买断，本机校验；PDF 依然只在浏览器里处理，不上传。</p>
+      <ul class="pro-features">
+        <li>
+          <strong>不限份数</strong>
+          <span>免费版按一级目录最多拆 10 份；Pro 想拆多少份就拆多少份。</span>
+        </li>
+        <li>
+          <strong>二级目录 / 全部层级</strong>
+          <span>可以深入到小节拆分，适合教材、标书、卷宗这类多级目录。</span>
+        </li>
+        <li>
+          <strong>保留原书签大纲</strong>
+          <span>拆出来的每份 PDF 仍保留区间内的子书签，打开目录就能跳转。</span>
+        </li>
+      </ul>
+      <div class="pro-activate" id="pro-activate-box">
+        <label class="field-label" for="license-input">授权码</label>
+        <textarea id="license-input" class="license-input" rows="3" placeholder="粘贴授权码（PSPRO1. 开头的一整行）" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        <p class="field-error" id="license-error" role="alert" hidden></p>
+        <button type="button" class="btn btn-primary btn-block" id="license-activate-btn">激活 Pro</button>
+        <p class="pro-modal-note" id="pro-buy-note">购买入口暂未开放；已有授权码可直接在上方激活。</p>
+      </div>
+      <div class="pro-active-box" id="pro-active-box" hidden>
+        <p class="pro-active-state"><span class="pro-badge">PRO</span><strong>Pro 已激活</strong></p>
+        <p class="pro-active-sub" id="pro-active-sub"></p>
+        <button type="button" class="btn btn-ghost btn-block" id="license-remove-btn">移除本机授权</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 
   <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
@@ -296,6 +383,7 @@
   <script src="vendor/pdf.min.js"></script>
   <script src="vendor/fflate.min.js"></script>
   <script src="range.js"></script>
+  <script src="pro.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

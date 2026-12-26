@@ -20,7 +20,7 @@ const HOST = '127.0.0.1';
 const BASE_PORT = Number.parseInt(process.env.PDF_SLICER_PORT || process.env.PORT || '4380', 10) || 4380;
 const MAX_PORT_TRIES = 100;
 const APP_NAME = 'PDF 页面截取器';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

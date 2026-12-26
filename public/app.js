@@ -7,6 +7,8 @@
  *   3. 导出时用 pdf-lib 复制页面，生成新 PDF；拆分模式用 fflate 打成 ZIP
  *   4. 开启「每页左右切成两页」时，按 CropBox / 旋转角算出视觉左右两半，
  *      用 pdf-lib embedPage 做矢量裁剪后分别嵌入新页面
+ *   5. 书签拆分模式：PDF.js 读取目录书签并换算页码 → 按章节拆成多份 PDF
+ *      打包成 ZIP（文件名用章节标题）；Pro 可拆二级 / 全部层级并保留原书签
  */
 (function () {
   'use strict';
@@ -61,6 +63,30 @@
     onlySelected: $('only-selected'),
     pagesGrid: $('pages-grid'),
     onlySelectedEmpty: $('only-selected-empty'),
+    proBtn: $('pro-btn'),
+    proBtnLabel: $('pro-btn-label'),
+    bookmarkBox: $('bookmark-box'),
+    bookmarkState: $('bookmark-state'),
+    bookmarkControls: $('bookmark-controls'),
+    bookmarkDepth: $('bookmark-depth'),
+    bookmarkKeepOutline: $('bookmark-keep-outline'),
+    bookmarkPreface: $('bookmark-preface'),
+    bookmarkSummary: $('bookmark-summary'),
+    bookmarkSelectAll: $('bookmark-select-all'),
+    bookmarkSelectNone: $('bookmark-select-none'),
+    bookmarkList: $('bookmark-list'),
+    bookmarkHint: $('bookmark-hint'),
+    bookmarkUpsellBtn: $('bookmark-upsell-btn'),
+    proModal: $('pro-modal'),
+    proModalClose: $('pro-modal-close'),
+    proActivateBox: $('pro-activate-box'),
+    proActiveBox: $('pro-active-box'),
+    proActiveSub: $('pro-active-sub'),
+    licenseInput: $('license-input'),
+    licenseError: $('license-error'),
+    licenseActivateBtn: $('license-activate-btn'),
+    licenseRemoveBtn: $('license-remove-btn'),
+    proBuyNote: $('pro-buy-note'),
     dropOverlay: $('drop-overlay'),
     busyOverlay: $('busy-overlay'),
     busyTitle: $('busy-title'),
@@ -69,9 +95,24 @@
   };
 
   const RangeTool = globalThis.PdfRange;
+  const PdfPro = globalThis.PdfPro;
   const PDFLib = globalThis.PDFLib;
   const pdfjsLib = globalThis.pdfjsLib;
   const fflateLib = globalThis.fflate;
+
+  const PRO_STORAGE_KEY = 'pdf-slicer.pro.license';
+
+  function freshBookmarkState() {
+    return {
+      status: 'idle',
+      tree: [],
+      depth: 1,
+      includePreface: true,
+      keepOutline: false,
+      sections: [],
+      selected: new Set(),
+    };
+  }
 
   const state = {
     file: null,
@@ -91,6 +132,7 @@
     defaultSplitName: '',
     defaultMergeSplitName: '',
     defaultSplitSplitName: '',
+    defaultBookmarkName: '',
     exportNameTouched: false,
     exporting: false,
     splitWorking: false,
@@ -101,6 +143,8 @@
     onlySelected: false,
     loadToken: 0,
     lastDownload: null,
+    bookmark: freshBookmarkState(),
+    pro: { active: false, code: '', payload: null, ready: false },
   };
 
   const renderState = {
@@ -256,33 +300,63 @@
   /* ------------------------------------------------------------------ */
 
   function defaultExportName() {
+    if (state.mode === 'bookmark') return state.defaultBookmarkName;
     if (state.mode === 'split') {
       return state.splitEnabled ? state.defaultSplitSplitName : state.defaultSplitName;
     }
     return state.splitEnabled ? state.defaultMergeSplitName : state.defaultMergeName;
   }
 
+  function currentBookmarkPlan() {
+    const bm = state.bookmark;
+    const selectedSections = bm.sections.filter((section) => bm.selected.has(section.id));
+    const plan = PdfPro.evaluateBookmarkPlan(
+      {
+        selectedCount: selectedSections.length,
+        depth: bm.depth,
+        keepOutline: bm.keepOutline,
+      },
+      state.pro.active,
+    );
+    return { selectedSections, plan };
+  }
+
   function syncExportUI() {
+    const isBookmark = state.mode === 'bookmark';
     const split = state.mode === 'split';
-    const cut = state.splitEnabled;
+    const cut = state.splitEnabled && !isBookmark;
     const count = state.selected.size;
     const outCount = cut ? count * 2 : count;
     const busy = state.exporting || state.splitWorking;
+    const bookmarkInfo = isBookmark ? currentBookmarkPlan() : null;
+    const bookmarkReady = !!(bookmarkInfo && state.bookmark.status === 'ready' && bookmarkInfo.plan.ok);
 
-    els.exportBtn.disabled = busy || count === 0;
+    els.exportBtn.disabled = busy || (isBookmark ? !bookmarkReady : count === 0);
     els.exportBtn.classList.toggle('is-busy', busy);
     els.exportBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
     if (state.exporting) {
-      els.exportBtnLabel.textContent = split ? '正在打包…' : '正在导出…';
+      els.exportBtnLabel.textContent = isBookmark ? '正在拆分打包…' : split ? '正在打包…' : '正在导出…';
     } else if (state.splitWorking) {
       els.exportBtnLabel.textContent = '正在识别中缝…';
+    } else if (isBookmark) {
+      const n = bookmarkInfo ? bookmarkInfo.selectedSections.length : 0;
+      els.exportBtnLabel.textContent = n > 0 ? `导出 ${n} 份 ZIP` : '按书签拆分 ZIP';
     } else if (split) {
       els.exportBtnLabel.textContent = '打包导出 ZIP';
     } else {
       els.exportBtnLabel.textContent = cut && count > 0 ? `导出 ${outCount} 页 PDF` : '导出新 PDF';
     }
-    els.filenameExt.textContent = split ? '.zip' : '.pdf';
-    if (split) {
+    els.filenameExt.textContent = split || isBookmark ? '.zip' : '.pdf';
+    if (isBookmark) {
+      const status = state.bookmark.status;
+      els.exportHint.textContent = status === 'loading'
+        ? '正在读取目录书签…'
+        : status === 'none'
+          ? '这份 PDF 没有目录书签，无法按书签拆分。'
+          : status === 'error'
+            ? '读取目录书签失败，可以换一个文件再试。'
+            : '每个勾选的章节生成一份 PDF（文件名用章节标题），再打包成一个 ZIP。';
+    } else if (split) {
       els.exportHint.textContent = cut
         ? '每页的左、右两半各生成一个独立 PDF，再打包成一个 ZIP 压缩包。'
         : '每页生成一个独立 PDF，再打包成一个 ZIP 压缩包。';
@@ -292,12 +366,15 @@
         : '只包含选中的页面，保持原来的先后顺序。';
     }
 
+    els.splitBox.hidden = isBookmark;
     els.splitControls.hidden = !cut;
     els.splitBox.classList.toggle('is-on', cut);
     els.pagesGrid.classList.toggle('is-splitting', cut);
     els.splitAutoBtn.disabled = busy || state.pageCount === 0;
     els.splitCenterBtn.disabled = busy || state.pageCount === 0;
+    els.bookmarkBox.hidden = !isBookmark;
     updateSplitSliderSummary();
+    if (isBookmark) syncBookmarkUI();
   }
 
   // 文件名还是自动生成的名字时，跟着模式 / 分割开关一起换；用户改过就保留
@@ -310,7 +387,7 @@
   }
 
   function setMode(mode) {
-    if (mode !== 'merge' && mode !== 'split') return;
+    if (mode !== 'merge' && mode !== 'split' && mode !== 'bookmark') return;
     if (mode === state.mode) return;
 
     const previousDefault = defaultExportName();
@@ -728,6 +805,396 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* 目录书签：读取、拆分规划、面板                                      */
+  /* ------------------------------------------------------------------ */
+
+  async function resolveOutlinePage(doc, dest) {
+    try {
+      let explicit = dest;
+      if (typeof dest === 'string') explicit = await doc.getDestination(dest);
+      if (!Array.isArray(explicit) || !explicit.length) return null;
+      const ref = explicit[0];
+      if (typeof ref === 'number' && Number.isInteger(ref)) return ref;
+      if (ref && typeof ref === 'object') {
+        const pageIndex = await doc.getPageIndex(ref);
+        return Number.isInteger(pageIndex) ? pageIndex : null;
+      }
+    } catch {
+      /* 无效目标或指向外部文件的书签，忽略这一条 */
+    }
+    return null;
+  }
+
+  async function resolveOutlineTree(doc, items, token) {
+    const tree = [];
+    if (!Array.isArray(items)) return tree;
+    for (const item of items) {
+      if (!item || token !== state.loadToken) continue;
+      const title = String(item.title || '');
+      const pageIndex = item.dest != null ? await resolveOutlinePage(doc, item.dest) : null;
+      if (token !== state.loadToken) return tree;
+      const children = item.items && item.items.length ? await resolveOutlineTree(doc, item.items, token) : [];
+      if (!title.trim() && !children.length && pageIndex == null) continue;
+      tree.push({ title, pageIndex: Number.isInteger(pageIndex) && pageIndex >= 0 ? pageIndex : null, children });
+    }
+    return tree;
+  }
+
+  async function loadDocumentOutline(doc, token) {
+    const bm = state.bookmark;
+    bm.status = 'loading';
+    bm.tree = [];
+    bm.sections = [];
+    bm.selected = new Set();
+    syncExportUI();
+    try {
+      const raw = await doc.getOutline();
+      if (token !== state.loadToken || state.pdfDoc !== doc) return;
+      const tree = raw && raw.length ? await resolveOutlineTree(doc, raw, token) : [];
+      if (token !== state.loadToken || state.pdfDoc !== doc) return;
+      bm.tree = tree;
+      if (!tree.length) {
+        bm.status = 'none';
+        renderBookmarkList();
+        syncExportUI();
+        return;
+      }
+      bm.status = 'ready';
+      rebuildBookmarkSections();
+    } catch (err) {
+      if (token !== state.loadToken || state.pdfDoc !== doc) return;
+      console.warn('[pdf-slicer] 读取目录书签失败', err);
+      bm.status = 'error';
+      renderBookmarkList();
+      syncExportUI();
+    }
+  }
+
+  function rebuildBookmarkSections({ preserveSelection = false } = {}) {
+    const bm = state.bookmark;
+    const previous = new Set(bm.selected);
+    const hadPreface = bm.sections.some((section) => section.id === 'preface');
+    bm.sections = PdfPro.buildBookmarkSections(bm.tree, state.pageCount, {
+      depth: bm.depth,
+      includePreface: bm.includePreface,
+    });
+    if (preserveSelection) {
+      const ids = new Set(bm.sections.map((section) => section.id));
+      const next = new Set();
+      for (const id of previous) if (ids.has(id)) next.add(id);
+      if (ids.has('preface') && !hadPreface) next.add('preface');
+      bm.selected = next;
+    } else {
+      bm.selected = new Set(bm.sections.map((section) => section.id));
+    }
+    renderBookmarkList();
+    syncExportUI();
+  }
+
+  function renderBookmarkList() {
+    const bm = state.bookmark;
+    els.bookmarkList.textContent = '';
+    if (bm.status !== 'ready' || !bm.sections.length) return;
+    const fragment = document.createDocumentFragment();
+    for (const section of bm.sections) {
+      const label = document.createElement('label');
+      label.className = 'bookmark-item';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.sectionId = section.id;
+      input.checked = bm.selected.has(section.id);
+      const body = document.createElement('span');
+      body.className = 'bookmark-item-body';
+      const title = document.createElement('span');
+      title.className = 'bookmark-item-title';
+      const labelText = PdfPro.sectionLabel(section);
+      title.textContent = labelText;
+      title.title = labelText;
+      const meta = document.createElement('span');
+      meta.className = 'bookmark-item-meta';
+      const pageCount = section.pageEnd - section.pageStart + 1;
+      meta.textContent = pageCount > 1
+        ? `第 ${section.pageStart + 1}-${section.pageEnd + 1} 页 · ${pageCount} 页`
+        : `第 ${section.pageStart + 1} 页`;
+      body.append(title, meta);
+      label.append(input, body);
+      fragment.appendChild(label);
+    }
+    els.bookmarkList.appendChild(fragment);
+  }
+
+  function syncBookmarkUI() {
+    const bm = state.bookmark;
+    const hasSections = bm.status === 'ready' && bm.sections.length > 0;
+    let stateText = '';
+    let isError = false;
+    if (bm.status === 'loading') stateText = '正在读取目录书签…';
+    else if (bm.status === 'none') stateText = '这份 PDF 没有目录书签，无法按书签拆分。可以继续用「合并 PDF」或「逐页 ZIP」。';
+    else if (bm.status === 'error') {
+      stateText = '读取目录书签失败，可以换一个文件再试。';
+      isError = true;
+    } else if (bm.status === 'ready' && !bm.sections.length) {
+      stateText = '目录里没有可用的页码目标（书签可能指向外部链接），无法按书签拆分。';
+    }
+    els.bookmarkState.textContent = stateText;
+    els.bookmarkState.hidden = !stateText;
+    els.bookmarkState.classList.toggle('is-error', isError);
+    els.bookmarkControls.hidden = !hasSections;
+    if (!hasSections) {
+      els.bookmarkHint.hidden = true;
+      els.bookmarkUpsellBtn.hidden = true;
+      return;
+    }
+
+    els.bookmarkDepth.value = String(bm.depth);
+    els.bookmarkPreface.checked = bm.includePreface;
+    els.bookmarkKeepOutline.checked = state.pro.active && bm.keepOutline;
+
+    const { selectedSections, plan } = currentBookmarkPlan();
+    els.bookmarkSummary.textContent = `已选 ${selectedSections.length} / 共 ${bm.sections.length} 份`;
+    if (plan.issues.length) {
+      els.bookmarkHint.textContent = plan.issues.map((issue) => issue.message).join('；');
+      els.bookmarkHint.hidden = false;
+    } else {
+      els.bookmarkHint.textContent = '';
+      els.bookmarkHint.hidden = true;
+    }
+    const needsPro = !state.pro.active && plan.issues.some((issue) => issue.requiresPro);
+    els.bookmarkUpsellBtn.hidden = !needsPro;
+  }
+
+  function handleBookmarkDepthChange() {
+    const value = PdfPro.normalizeDepth(els.bookmarkDepth.value);
+    if (value !== 1 && !state.pro.active) {
+      els.bookmarkDepth.value = String(state.bookmark.depth);
+      openProModal();
+      return;
+    }
+    state.bookmark.depth = value;
+    rebuildBookmarkSections();
+  }
+
+  function handleBookmarkKeepOutlineChange() {
+    if (!state.pro.active) {
+      els.bookmarkKeepOutline.checked = false;
+      state.bookmark.keepOutline = false;
+      openProModal();
+      return;
+    }
+    state.bookmark.keepOutline = els.bookmarkKeepOutline.checked;
+    syncExportUI();
+  }
+
+  function handleBookmarkPrefaceChange() {
+    state.bookmark.includePreface = els.bookmarkPreface.checked;
+    rebuildBookmarkSections({ preserveSelection: true });
+  }
+
+  function setAllBookmarkSelected(checked) {
+    const bm = state.bookmark;
+    bm.selected = checked ? new Set(bm.sections.map((section) => section.id)) : new Set();
+    renderBookmarkList();
+    syncExportUI();
+  }
+
+  function handleBookmarkListChange(event) {
+    const input = event.target && event.target.closest ? event.target.closest('input[data-section-id]') : null;
+    if (!input) return;
+    const id = input.dataset.sectionId;
+    if (input.checked) state.bookmark.selected.add(id);
+    else state.bookmark.selected.delete(id);
+    syncExportUI();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Pro 授权 / 弹窗                                                     */
+  /* ------------------------------------------------------------------ */
+
+  let proModalReturnFocus = null;
+
+  function readStoredLicense() {
+    try {
+      return window.localStorage.getItem(PRO_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function writeStoredLicense(code) {
+    try {
+      if (code) window.localStorage.setItem(PRO_STORAGE_KEY, code);
+      else window.localStorage.removeItem(PRO_STORAGE_KEY);
+    } catch {
+      /* 隐私模式或禁用存储时只在本页生效 */
+    }
+  }
+
+  function showLicenseError(message) {
+    els.licenseError.textContent = message || '';
+    els.licenseError.hidden = !message;
+  }
+
+  function clearLicenseError() {
+    showLicenseError('');
+  }
+
+  function formatLicenseDate(unixSeconds) {
+    try {
+      const date = new Date(Number(unixSeconds) * 1000);
+      if (Number.isNaN(date.getTime())) return '';
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function syncProBuyNote() {
+    const url = typeof PdfPro.PURCHASE_URL === 'string' ? PdfPro.PURCHASE_URL.trim() : '';
+    els.proBuyNote.textContent = '';
+    if (url) {
+      els.proBuyNote.append('还没有授权码？');
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '获取 Pro 授权码';
+      els.proBuyNote.append(link);
+    } else {
+      els.proBuyNote.textContent = '购买入口暂未开放；已有授权码可直接在上方激活。';
+    }
+  }
+
+  function updateProUI() {
+    const active = state.pro.active;
+    els.proBtn.classList.toggle('is-active', active);
+    els.proBtn.setAttribute('aria-label', active ? 'Pro 已激活' : '解锁 Pro');
+    els.proBtnLabel.textContent = active ? 'Pro 已激活' : '解锁 Pro';
+    els.proActivateBox.hidden = active;
+    els.proActiveBox.hidden = !active;
+    if (active) {
+      const payload = state.pro.payload || {};
+      const parts = [];
+      if (payload.sub) parts.push(`授权给 ${payload.sub}`);
+      if (payload.issued) parts.push(`签发于 ${payload.issued}`);
+      if (payload.exp) {
+        const date = formatLicenseDate(payload.exp);
+        parts.push(date ? `有效期至 ${date}` : '有限期');
+      } else {
+        parts.push('永久有效');
+      }
+      els.proActiveSub.textContent = parts.join(' · ');
+      clearLicenseError();
+    }
+  }
+
+  function openProModal() {
+    if (!els.proModal.hidden) {
+      if (!state.pro.active) els.licenseInput.focus();
+      return;
+    }
+    proModalReturnFocus = document.activeElement;
+    updateProUI();
+    els.proModal.hidden = false;
+    document.body.classList.add('modal-open');
+    window.requestAnimationFrame(() => {
+      if (state.pro.active) els.proModalClose.focus();
+      else els.licenseInput.focus();
+    });
+  }
+
+  function closeProModal() {
+    if (els.proModal.hidden) return;
+    els.proModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    if (proModalReturnFocus && typeof proModalReturnFocus.focus === 'function') {
+      proModalReturnFocus.focus();
+    }
+    proModalReturnFocus = null;
+  }
+
+  function applyVerifiedLicense(result) {
+    state.pro = { active: true, code: result.code, payload: result.payload, ready: true };
+    // 解锁后默认保留原书签，让 Pro 功能立即生效
+    state.bookmark.keepOutline = true;
+    els.bookmarkKeepOutline.checked = true;
+    updateProUI();
+  }
+
+  async function initPro() {
+    syncProBuyNote();
+    const stored = readStoredLicense();
+    if (!stored) {
+      state.pro = { active: false, code: '', payload: null, ready: true };
+      updateProUI();
+      return;
+    }
+    try {
+      const result = await PdfPro.verifyLicense(stored);
+      if (result.valid) {
+        state.pro = { active: true, code: result.code, payload: result.payload, ready: true };
+        state.bookmark.keepOutline = true;
+        els.bookmarkKeepOutline.checked = true;
+      } else {
+        state.pro = { active: false, code: '', payload: null, ready: true, error: result.error };
+        writeStoredLicense('');
+      }
+    } catch (err) {
+      console.warn('[pdf-slicer] 校验本机授权失败', err);
+      state.pro = { active: false, code: '', payload: null, ready: true };
+    }
+    updateProUI();
+    syncExportUI();
+  }
+
+  async function activateLicenseFromInput() {
+    const raw = els.licenseInput.value;
+    if (!PdfPro.normalizeLicenseCode(raw)) {
+      showLicenseError('请先粘贴授权码');
+      els.licenseInput.focus();
+      return;
+    }
+    els.licenseActivateBtn.disabled = true;
+    clearLicenseError();
+    try {
+      const result = await PdfPro.verifyLicense(raw);
+      if (!result.valid) {
+        showLicenseError(result.error || '授权码无效');
+        return;
+      }
+      writeStoredLicense(result.code);
+      applyVerifiedLicense(result);
+      els.licenseInput.value = '';
+      syncExportUI();
+      showToast(`Pro 已激活${result.payload && result.payload.sub ? `：${result.payload.sub}` : ''}`, 'success', {
+        duration: 5000,
+      });
+    } catch (err) {
+      console.error('[pdf-slicer] 激活 Pro 失败', err);
+      showLicenseError('激活失败，请稍后重试');
+    } finally {
+      els.licenseActivateBtn.disabled = false;
+    }
+  }
+
+  function removeProLicense() {
+    writeStoredLicense('');
+    state.pro = { active: false, code: '', payload: null, ready: true };
+    if (state.bookmark.keepOutline) {
+      state.bookmark.keepOutline = false;
+      els.bookmarkKeepOutline.checked = false;
+    }
+    if (state.bookmark.depth !== 1) {
+      state.bookmark.depth = 1;
+      els.bookmarkDepth.value = '1';
+      rebuildBookmarkSections({ preserveSelection: true });
+    }
+    updateProUI();
+    clearLicenseError();
+    syncExportUI();
+    showToast('已移除本机的 Pro 授权。', 'info', { duration: 3200 });
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 缩略图懒加载渲染                                                    */
   /* ------------------------------------------------------------------ */
 
@@ -930,6 +1397,8 @@
     state.defaultSplitName = `${stem}_分页`;
     state.defaultMergeSplitName = `${stem}_左右分割`;
     state.defaultSplitSplitName = `${stem}_左右分页`;
+    state.defaultBookmarkName = `${stem}_按书签拆分`;
+    state.bookmark = freshBookmarkState();
     state.exportNameTouched = false;
 
     if (oldTask && oldTask !== task) {
@@ -956,6 +1425,7 @@
     buildGrid(pageCount);
     renderSelection();
     syncExportUI();
+    loadDocumentOutline(doc, state.loadToken);
     window.scrollTo(0, 0);
   }
 
@@ -1115,8 +1585,100 @@
     return outPage;
   }
 
+  async function exportBookmarks() {
+    if (state.exporting || state.splitWorking || !state.pdfDoc || !state.buffer) return;
+    const bm = state.bookmark;
+    if (bm.status !== 'ready') {
+      if (bm.status === 'loading') showToast('目录书签还在读取中，请稍候再试。', 'info');
+      else if (bm.status === 'none') showToast('这份 PDF 没有目录书签，无法按书签拆分。', 'info');
+      else showToast('目录书签读取失败，请换一个文件试试。', 'error');
+      return;
+    }
+    const { selectedSections, plan } = currentBookmarkPlan();
+    if (!plan.ok) {
+      if (!state.pro.active && plan.issues.some((issue) => issue.requiresPro)) openProModal();
+      else showToast(plan.issues[0] ? plan.issues[0].message : '请先选择要拆分的章节。', 'info');
+      return;
+    }
+
+    const keepOutline = state.pro.active && bm.keepOutline;
+    const base = RangeTool.sanitizeFilename(els.filenameInput.value) || 'PDF书签拆分';
+    const filenames = PdfPro.buildBookmarkFilenames(selectedSections, { sanitize: RangeTool.sanitizeFilename });
+
+    state.exporting = true;
+    syncExportUI();
+    showBusy('正在按书签拆分并打包…', `共 ${selectedSections.length} 份 PDF，请稍候`);
+    await yieldToBrowser();
+
+    try {
+      const source = await PDFLib.PDFDocument.load(state.buffer, { updateMetadata: false });
+      const entries = {};
+      for (let i = 0; i < selectedSections.length; i += 1) {
+        const section = selectedSections[i];
+        const out = await PDFLib.PDFDocument.create();
+        const indices = [];
+        for (let p = section.pageStart; p <= section.pageEnd; p += 1) indices.push(p);
+        const copied = await out.copyPages(source, indices);
+        copied.forEach((page) => out.addPage(page));
+        if (keepOutline) {
+          const outline = PdfPro.outlineForRange(bm.tree, section.pageStart, section.pageEnd);
+          if (outline.length) {
+            try {
+              PdfPro.writeOutline(out, outline, PDFLib);
+            } catch (err) {
+              console.warn(`[pdf-slicer] 第 ${i + 1} 份 PDF 写入原书签失败`, err);
+            }
+          }
+        }
+        const label = PdfPro.sectionLabel(section);
+        stampOutput(out, `${base} · ${label}`, source);
+        const bytes = await out.save({ useObjectStreams: true });
+        entries[filenames[i]] = [bytes, { level: 0 }];
+        if (i % 4 === 3 && i + 1 < selectedSections.length) {
+          showBusy('正在按书签拆分并打包…', `已完成 ${i + 1} / ${selectedSections.length} 份`);
+          await yieldToBrowser();
+        }
+      }
+      const zipped = fflateLib.zipSync(entries, { level: 0 });
+      const blob = new Blob([zipped], { type: 'application/zip' });
+      const filename = `${base}.zip`;
+      const url = URL.createObjectURL(blob);
+      clearToasts();
+      clearLastDownload();
+      state.lastDownload = { url, filename };
+      triggerDownload(url, filename);
+      const outlineNote = keepOutline ? '，已保留原书签' : '';
+      showToast(`已按书签拆出 ${selectedSections.length} 份 PDF${outlineNote}（${formatBytes(blob.size)}）`, 'success', {
+        duration: 8000,
+        action: {
+          label: '再次下载',
+          onClick: () => {
+            if (state.lastDownload && state.lastDownload.url === url) triggerDownload(url, filename);
+          },
+        },
+      });
+    } catch (err) {
+      console.error('[pdf-slicer] 按书签拆分失败', err);
+      const raw = String((err && err.message) || '');
+      let message = '按书签拆分失败，请重试。';
+      if (/encrypt/i.test(raw)) message = '这个 PDF 受加密保护，无法重新写入。请先解除保护后再试。';
+      else if (/password/i.test(raw)) message = '这个 PDF 受密码保护，无法导出。请先解除密码后再试。';
+      else if (raw) message = `按书签拆分失败：${raw}`;
+      showToast(message, 'error', { duration: 8000 });
+    } finally {
+      state.exporting = false;
+      hideBusy();
+      syncExportUI();
+    }
+  }
+
   async function exportPdf() {
-    if (state.exporting || state.splitWorking || !state.pdfDoc || !state.buffer || state.selected.size === 0) return;
+    if (state.exporting || state.splitWorking || !state.pdfDoc || !state.buffer) return;
+    if (state.mode === 'bookmark') {
+      await exportBookmarks();
+      return;
+    }
+    if (state.selected.size === 0) return;
 
     const pages = Array.from(state.selected).sort((a, b) => a - b);
     const mode = state.mode;
@@ -1400,6 +1962,52 @@
 
     els.exportBtn.addEventListener('click', exportPdf);
 
+    // 目录书签拆分
+    els.bookmarkDepth.addEventListener('change', handleBookmarkDepthChange);
+    els.bookmarkKeepOutline.addEventListener('change', handleBookmarkKeepOutlineChange);
+    els.bookmarkPreface.addEventListener('change', handleBookmarkPrefaceChange);
+    els.bookmarkList.addEventListener('change', handleBookmarkListChange);
+    els.bookmarkSelectAll.addEventListener('click', () => setAllBookmarkSelected(true));
+    els.bookmarkSelectNone.addEventListener('click', () => setAllBookmarkSelected(false));
+    els.bookmarkUpsellBtn.addEventListener('click', openProModal);
+
+    // Pro 授权弹窗
+    els.proBtn.addEventListener('click', openProModal);
+    els.proModalClose.addEventListener('click', closeProModal);
+    els.proModal.addEventListener('click', (event) => {
+      if (event.target === els.proModal) closeProModal();
+    });
+    els.licenseActivateBtn.addEventListener('click', activateLicenseFromInput);
+    els.licenseInput.addEventListener('input', clearLicenseError);
+    els.licenseInput.addEventListener('keydown', (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        activateLicenseFromInput();
+      }
+    });
+    els.licenseRemoveBtn.addEventListener('click', removeProLicense);
+    els.proModal.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return;
+      const focusables = Array.from(els.proModal.querySelectorAll('button, textarea, a[href], input, select'))
+        .filter((el) => !el.disabled && !el.hidden && el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !els.proModal.hidden) {
+        event.preventDefault();
+        closeProModal();
+      }
+    });
+
     window.addEventListener('beforeunload', () => {
       clearLastDownload();
       if (pendingLoadTask) {
@@ -1423,14 +2031,15 @@
   }
 
   function init() {
-    if (!RangeTool || !PDFLib || !pdfjsLib || !fflateLib) {
-      showFatal('页面资源没有加载完整，请刷新重试。如果仍然失败，请确认 public/vendor 目录完整。');
+    if (!RangeTool || !PdfPro || !PDFLib || !pdfjsLib || !fflateLib) {
+      showFatal('页面资源没有加载完整，请刷新重试。如果仍然失败，请确认 public 目录与 public/vendor 目录完整。');
       return;
     }
 
     pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.js', document.baseURI).href;
     bindEvents();
     syncExportUI();
+    initPro();
   }
 
   init();

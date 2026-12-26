@@ -14,9 +14,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
+import { webcrypto } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
+
+await import('../public/pro.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -32,6 +35,7 @@ let StandardFonts;
 let rgb;
 let degrees;
 let fflate;
+let PDFLib;
 
 // public/vendor 下的 UMD 文件在 "type": "module" 包里会被 Node 当成 ESM，
 // 复制成 .cjs 后再 require，确保测试用的是与浏览器完全相同的文件。
@@ -42,6 +46,7 @@ function loadVendorLibsForNode() {
     fs.copyFileSync(path.join(ROOT, 'public', 'vendor', file), path.join(cjsDir, `${file}.cjs`));
   }
   const pdfLib = require(path.join(cjsDir, 'pdf-lib.min.js.cjs'));
+  PDFLib = pdfLib;
   ({ PDFDocument, StandardFonts, rgb, degrees } = pdfLib);
   fflate = require(path.join(cjsDir, 'fflate.min.js.cjs'));
   PALETTE = {
@@ -78,6 +83,7 @@ const CHROME_CANDIDATES = [
 const SAMPLE_PAGES = 10;
 const SAMPLE_NAME = 'sample-report.pdf';
 const SPLIT_SOURCE_NAME = 'split-source.pdf';
+const BOOKMARK_SOURCE_NAME = 'bookmark-source.pdf';
 const LANDSCAPE_SIZES = { 3: [842, 600], 7: [842, 620] }; // 0 起始页码
 
 function samplePageSize(index) {
@@ -246,6 +252,125 @@ async function createSplitSourcePdf(outPath) {
   page.drawRectangle({ x: 310, y: 60, width: 230, height: 280, color: PALETTE.splitTeal });
 
   await fsp.writeFile(outPath, await pdf.save());
+}
+
+// 书签拆分用的 16 页测试 PDF：
+//   第 1 页封面（无书签 → 前置页）；第 2-5 页第 1 章（含 1.1 同页书签、1.2、1.3 → 1.3.1 三级书签）；
+//   第 6-7 页第 2 章（含 2.1）；第 8 页第 3 章；第 9-16 页第 4-11 章（每章 1 页）
+//   一级书签 11 个 + 前置页 = 12 份（超过免费版 10 份）；二级 15 份；全部层级 16 份
+const BOOKMARK_SOURCE_PAGES = 16;
+const BOOKMARK_TREE = [
+  {
+    title: '第1章 函数与极限',
+    pageIndex: 1,
+    children: [
+      { title: '1.1 函数', pageIndex: 1, children: [] },
+      { title: '1.2 极限', pageIndex: 2, children: [] },
+      {
+        title: '1.3 连续',
+        pageIndex: 3,
+        children: [{ title: '1.3.1 闭区间定理', pageIndex: 4, children: [] }],
+      },
+    ],
+  },
+  {
+    title: '第2章 导数/微分',
+    pageIndex: 5,
+    children: [{ title: '2.1 导数概念', pageIndex: 6, children: [] }],
+  },
+  { title: '第3章 微分中值定理', pageIndex: 7, children: [] },
+  { title: '第4章 不定积分', pageIndex: 8, children: [] },
+  { title: '第5章 定积分', pageIndex: 9, children: [] },
+  { title: '第6章 微分方程', pageIndex: 10, children: [] },
+  { title: '第7章 向量代数', pageIndex: 11, children: [] },
+  { title: '第8章 空间解析几何', pageIndex: 12, children: [] },
+  { title: '第9章 多元函数', pageIndex: 13, children: [] },
+  { title: '第10章 重积分', pageIndex: 14, children: [] },
+  { title: '第11章 无穷级数', pageIndex: 15, children: [] },
+];
+
+async function createBookmarkSourcePdf(outPath) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle('Bookmark Source');
+  pdf.setAuthor('PDF Slicer Test Suite');
+  const helv = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const mono = await pdf.embedFont(StandardFonts.Courier);
+
+  for (let i = 0; i < BOOKMARK_SOURCE_PAGES; i += 1) {
+    const [w, h] = [420, 560];
+    const page = pdf.addPage([w, h]);
+    const cover = i === 0;
+    page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: cover ? PALETTE.coral : PALETTE.cream });
+    if (!cover) {
+      page.drawRectangle({ x: 0, y: h - 12, width: w, height: 12, color: PALETTE.ink });
+    }
+    const pageLabel = String(i + 1).padStart(2, '0');
+    page.drawText(cover ? 'COVER' : `PAGE ${pageLabel}`, {
+      x: 36, y: h - 120, size: 48, font: bold, color: cover ? PALETTE.white : PALETTE.ink,
+    });
+    page.drawText(cover ? 'BOOKMARK SOURCE / PREFACE' : `BOOKMARK SOURCE / SECTION ${pageLabel}`, {
+      x: 36, y: h - 150, size: 10, font: mono, color: cover ? PALETTE.white : PALETTE.body,
+    });
+    if (!cover) {
+      for (let r = 0; r < 9; r += 1) {
+        page.drawRectangle({
+          x: 36,
+          y: h - 190 - r * 22,
+          width: (w - 72) * (0.55 + ((i * 3 + r * 7) % 5) * 0.09),
+          height: 5,
+          color: PALETTE.line,
+        });
+      }
+    }
+    page.drawText('PDF SLICER / BOOKMARK TEST', {
+      x: 36, y: 28, size: 8, font: mono, color: cover ? PALETTE.white : PALETTE.body,
+    });
+    page.drawText(`Page ${i + 1} / ${BOOKMARK_SOURCE_PAGES}`, {
+      x: w - 36 - helv.widthOfTextAtSize(`Page ${i + 1} / ${BOOKMARK_SOURCE_PAGES}`, 8),
+      y: 28, size: 8, font: helv, color: cover ? PALETTE.white : PALETTE.body,
+    });
+  }
+
+  const wrote = globalThis.PdfPro.writeOutline(pdf, BOOKMARK_TREE, PDFLib);
+  assert.equal(wrote, true, '生成书签测试 PDF 时写入大纲失败');
+  await fsp.writeFile(outPath, await pdf.save());
+}
+
+// 从 pdf-lib 读回大纲结构：标题、目标页（0 起始）、层级 children，以及根 /Count
+function readPdfOutline(doc) {
+  const { PDFName } = PDFLib;
+  const outlines = doc.catalog.lookup(PDFName.of('Outlines'));
+  if (!outlines) return null;
+  const pageRefIndex = new Map(doc.getPages().map((page, index) => [page.ref.toString(), index]));
+  const readItem = (dict) => {
+    const title = dict.lookup(PDFName.of('Title')).decodeText();
+    const dest = dict.lookup(PDFName.of('Dest'));
+    const refKey = dest.get(0).toString();
+    const pageIndex = pageRefIndex.has(refKey) ? pageRefIndex.get(refKey) : -1;
+    const children = [];
+    for (let cur = dict.lookup(PDFName.of('First')); cur; cur = cur.lookup(PDFName.of('Next'))) {
+      children.push(readItem(cur));
+    }
+    return { title, pageIndex, children };
+  };
+  const items = [];
+  for (let cur = outlines.lookup(PDFName.of('First')); cur; cur = cur.lookup(PDFName.of('Next'))) {
+    items.push(readItem(cur));
+  }
+  return { count: outlines.lookup(PDFName.of('Count')).asNumber(), items };
+}
+
+// 用本机私钥为 E2E 签发一张 Pro 授权码；没有 .license-keys 时返回 null（跳过 Pro 解锁相关断言）
+async function createProLicense(sub) {
+  const keyPath = process.env.PDF_SLICER_LICENSE_KEY || path.join(ROOT, '.license-keys', 'private-key.jwk.json');
+  if (!fs.existsSync(keyPath)) return null;
+  const privateJwk = JSON.parse(await fsp.readFile(keyPath, 'utf8'));
+  const key = await webcrypto.subtle.importKey('jwk', privateJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const payload = { v: 1, tier: 'pro', sub, issued: '2026-12-26' };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const signature = await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, bytes);
+  return `PSPRO1.${Buffer.from(bytes).toString('base64url')}.${Buffer.from(signature).toString('base64url')}`;
 }
 
 const CHINESE_HTML = `<!doctype html>
@@ -500,11 +625,13 @@ async function main() {
 
   const samplePath = path.join(FIXTURE_DIR, SAMPLE_NAME);
   const splitSourcePath = path.join(FIXTURE_DIR, SPLIT_SOURCE_NAME);
+  const bookmarkPath = path.join(FIXTURE_DIR, BOOKMARK_SOURCE_NAME);
   const invalidPath = path.join(FIXTURE_DIR, 'not-a-pdf.pdf');
   await createSamplePdf(samplePath);
   await createSplitSourcePdf(splitSourcePath);
+  await createBookmarkSourcePdf(bookmarkPath);
   await fsp.writeFile(invalidPath, 'This file is intentionally not a PDF.\n', 'utf8');
-  console.log('✓ 生成 10 页测试 PDF 与 3 页左右分割测试 PDF');
+  console.log('✓ 生成 10 页测试 PDF、3 页左右分割测试 PDF 与 16 页多级书签测试 PDF');
 
   const chromePath = findChrome();
   assert.ok(chromePath, '没有找到 Chrome / Chromium，请设置环境变量 CHROME_PATH');
@@ -1584,6 +1711,537 @@ async function main() {
   assert.equal(plainSecond.getPage(0).getRotation().angle, 90);
   console.log('✓ 关闭左右分割后：缩略图分割线与控件隐藏，默认文件名/提示恢复，ZIP 导出回到原来的整页文件');
   await sleep(250);
+
+  // ---------- 按书签拆分（Pro 功能）----------
+  await setViewport(1440, 1000);
+  await clearDownloads(DOWNLOAD_DIR);
+
+  // 当前载入的 split-source.pdf 没有目录书签：书签模式应给出说明并禁用导出
+  await evaluate(`document.querySelector('input[name="export-mode"][value="bookmark"]').click()`);
+  await waitFor('无目录书签时的说明', async () => {
+    return evaluate(`!document.getElementById('bookmark-box').hidden
+      && document.getElementById('bookmark-state').textContent.includes('没有目录书签')
+      && document.getElementById('bookmark-controls').hidden
+      && document.getElementById('export-btn').disabled
+      && document.getElementById('filename-input').value === 'split-source_按书签拆分'`);
+  }, 10000, 80);
+  console.log('✓ 没有目录书签的 PDF 切到书签模式：给出说明并禁用导出');
+
+  await setFileInput(bookmarkPath);
+  await waitFor('载入书签测试 PDF', async () => {
+    return evaluate(`document.getElementById('file-name').textContent === ${JSON.stringify(BOOKMARK_SOURCE_NAME)}
+      && document.querySelectorAll('.page-card').length === ${BOOKMARK_SOURCE_PAGES}
+      && document.getElementById('busy-overlay').hidden`);
+  }, 30000, 120);
+  await evaluate(`document.querySelector('input[name="export-mode"][value="bookmark"]').click()`);
+  await waitFor('书签拆分面板出现', async () => {
+    return evaluate(`!document.getElementById('bookmark-box').hidden
+      && !document.getElementById('bookmark-controls').hidden
+      && document.querySelectorAll('.bookmark-item').length === 12`);
+  }, 15000, 100);
+  await sleep(220);
+
+  const bookmarkFree = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.bookmark-item')].map((el) => ({
+      title: el.querySelector('.bookmark-item-title').textContent,
+      meta: el.querySelector('.bookmark-item-meta').textContent,
+      checked: el.querySelector('input').checked,
+    }));
+    const hintEl = document.getElementById('bookmark-hint');
+    return {
+      items,
+      splitHidden: document.getElementById('split-box').hidden,
+      controlsHidden: document.getElementById('bookmark-controls').hidden,
+      filename: document.getElementById('filename-input').value,
+      ext: document.getElementById('filename-ext').textContent,
+      label: document.getElementById('export-btn-label').textContent,
+      exportHint: document.getElementById('export-hint').textContent,
+      bookmarkHint: hintEl.hidden ? '' : hintEl.textContent,
+      upsellHidden: document.getElementById('bookmark-upsell-btn').hidden,
+      summary: document.getElementById('bookmark-summary').textContent,
+      exportDisabled: document.getElementById('export-btn').disabled,
+      depth: document.getElementById('bookmark-depth').value,
+      keepOutline: document.getElementById('bookmark-keep-outline').checked,
+      proLabel: document.getElementById('pro-btn-label').textContent,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  })()`);
+  assert.equal(bookmarkFree.splitHidden, true, '书签模式下应隐藏左右分割设置');
+  assert.equal(bookmarkFree.controlsHidden, false);
+  assert.equal(bookmarkFree.items.length, 12);
+  assert.deepEqual(bookmarkFree.items.slice(0, 4), [
+    { title: '前置页', meta: '第 1 页', checked: true },
+    { title: '第1章 函数与极限', meta: '第 2-5 页 · 4 页', checked: true },
+    { title: '第2章 导数/微分', meta: '第 6-7 页 · 2 页', checked: true },
+    { title: '第3章 微分中值定理', meta: '第 8 页', checked: true },
+  ]);
+  assert.equal(bookmarkFree.items[11].title, '第11章 无穷级数');
+  assert.equal(bookmarkFree.items[11].meta, '第 16 页');
+  assert.ok(bookmarkFree.items.every((item) => item.checked));
+  assert.equal(bookmarkFree.filename, 'bookmark-source_按书签拆分');
+  assert.equal(bookmarkFree.ext, '.zip');
+  assert.equal(bookmarkFree.label, '导出 12 份 ZIP');
+  assert.match(bookmarkFree.exportHint, /每个勾选的章节生成一份 PDF（文件名用章节标题）/);
+  assert.equal(bookmarkFree.summary, '已选 12 / 共 12 份');
+  assert.match(bookmarkFree.bookmarkHint, /免费版一次最多拆 10 份（当前已选 12 份）/);
+  assert.equal(bookmarkFree.upsellHidden, false);
+  assert.equal(bookmarkFree.exportDisabled, true, '免费版选中 12 份时应禁止导出');
+  assert.equal(bookmarkFree.depth, '1');
+  assert.equal(bookmarkFree.keepOutline, false);
+  assert.equal(bookmarkFree.proLabel, '解锁 Pro');
+  assert.ok(bookmarkFree.overflow <= 0, `书签模式桌面横向溢出 ${bookmarkFree.overflow}px`);
+  await evaluate(`(() => {
+    const sidebar = document.querySelector('.sidebar');
+    sidebar.scrollTop = sidebar.scrollHeight;
+  })()`);
+  await sleep(260);
+  await screenshot('14-bookmark-split.png');
+  console.log('✓ 按书签拆分：识别 12 个一级章节（含前置页），免费版超过 10 份时禁用导出并提示升级，已截图 14-bookmark-split.png');
+
+  // 免费版点「二级目录」→ 弹 Pro 弹窗，层级保持不变
+  const depthGate = await evaluate(`(() => {
+    const select = document.getElementById('bookmark-depth');
+    select.value = '2';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return {
+      modalHidden: document.getElementById('pro-modal').hidden,
+      depth: select.value,
+      title: document.getElementById('pro-modal-title').textContent,
+      features: document.querySelectorAll('.pro-features li').length,
+      activeBoxHidden: document.getElementById('pro-active-box').hidden,
+      activateBoxHidden: document.getElementById('pro-activate-box').hidden,
+      proBuyNote: document.getElementById('pro-buy-note').textContent,
+      modalOpenClass: document.body.classList.contains('modal-open'),
+    };
+  })()`);
+  await waitFor('Pro 弹窗获得焦点', async () => {
+    return evaluate(`document.activeElement && document.activeElement.id === 'license-input'`);
+  }, 3000, 50);
+  assert.equal(depthGate.modalHidden, false);
+  assert.equal(depthGate.depth, '1', '免费版尝试二级目录后应恢复为一级目录');
+  assert.equal(depthGate.title, '解锁按书签批量拆分');
+  assert.equal(depthGate.features, 3);
+  assert.equal(depthGate.activeBoxHidden, true);
+  assert.equal(depthGate.activateBoxHidden, false);
+  assert.match(depthGate.proBuyNote, /购买入口暂未开放/);
+  assert.equal(depthGate.modalOpenClass, true);
+  await sleep(260);
+  await screenshot('15-pro-modal.png');
+  console.log('✓ 免费版尝试二级目录时弹出 Pro 弹窗并恢复一级目录，已截图 15-pro-modal.png');
+
+  // ESC 关闭弹窗
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+  await waitFor('ESC 关闭 Pro 弹窗', async () => {
+    return evaluate(`document.getElementById('pro-modal').hidden && !document.body.classList.contains('modal-open')`);
+  }, 4000, 60);
+
+  // 免费版点「保留每份文件的原书签」→ 勾选被取消并弹 Pro 弹窗
+  const outlineGate = await evaluate(`(() => {
+    document.getElementById('bookmark-keep-outline').click();
+    return {
+      checked: document.getElementById('bookmark-keep-outline').checked,
+      modalHidden: document.getElementById('pro-modal').hidden,
+    };
+  })()`);
+  assert.equal(outlineGate.checked, false);
+  assert.equal(outlineGate.modalHidden, false);
+  await evaluate(`document.getElementById('pro-modal-close').click()`);
+  await waitFor('关闭 Pro 弹窗', async () => evaluate(`document.getElementById('pro-modal').hidden`), 3000, 50);
+
+  // 免费版取消勾选 2 份后（10 份以内）可正常导出；导出不保留原书签
+  const freeTen = await evaluate(`(() => {
+    const inputs = [...document.querySelectorAll('.bookmark-item input')];
+    inputs[10].click();
+    inputs[11].click();
+    const hintEl = document.getElementById('bookmark-hint');
+    return {
+      summary: document.getElementById('bookmark-summary').textContent,
+      label: document.getElementById('export-btn-label').textContent,
+      exportDisabled: document.getElementById('export-btn').disabled,
+      bookmarkHint: hintEl.hidden ? '' : hintEl.textContent,
+      upsellHidden: document.getElementById('bookmark-upsell-btn').hidden,
+      checkedCount: inputs.filter((input) => input.checked).length,
+    };
+  })()`);
+  assert.equal(freeTen.checkedCount, 10);
+  assert.equal(freeTen.summary, '已选 10 / 共 12 份');
+  assert.equal(freeTen.label, '导出 10 份 ZIP');
+  assert.equal(freeTen.exportDisabled, false);
+  assert.equal(freeTen.bookmarkHint, '');
+  assert.equal(freeTen.upsellHidden, true);
+
+  await clearDownloads(DOWNLOAD_DIR);
+  await evaluate(`document.getElementById('export-btn').click()`);
+  await waitForExportDone();
+  const bookmarkZipName = 'bookmark-source_按书签拆分.zip';
+  const freeZipPath = path.join(DOWNLOAD_DIR, bookmarkZipName);
+  const freeZipBytes = await readDownloaded(DOWNLOAD_DIR, bookmarkZipName);
+  assert.match(execFileSync('unzip', ['-t', freeZipPath], { encoding: 'utf8' }), /No errors detected/);
+  const freeUnzipped = fflate.unzipSync(new Uint8Array(freeZipBytes));
+  const expectedFreeBookmarkNames = [
+    '00_前置页.pdf',
+    '01_第1章 函数与极限.pdf',
+    '02_第2章 导数_微分.pdf',
+    '03_第3章 微分中值定理.pdf',
+    '04_第4章 不定积分.pdf',
+    '05_第5章 定积分.pdf',
+    '06_第6章 微分方程.pdf',
+    '07_第7章 向量代数.pdf',
+    '08_第8章 空间解析几何.pdf',
+    '09_第9章 多元函数.pdf',
+  ];
+  assert.deepEqual(Object.keys(freeUnzipped).sort(), [...expectedFreeBookmarkNames].sort());
+  const expectedSectionPages = [1, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+  const expectedTitles = [
+    '前置页',
+    '第1章 函数与极限',
+    '第2章 导数/微分',
+    '第3章 微分中值定理',
+    '第4章 不定积分',
+    '第5章 定积分',
+    '第6章 微分方程',
+    '第7章 向量代数',
+    '第8章 空间解析几何',
+    '第9章 多元函数',
+    '第10章 重积分',
+    '第11章 无穷级数',
+  ];
+  for (const [k, innerName] of expectedFreeBookmarkNames.entries()) {
+    const sectionDoc = await PDFDocument.load(freeUnzipped[innerName]);
+    assert.equal(sectionDoc.getPageCount(), expectedSectionPages[k], `${innerName} 页数不对`);
+    const { width, height } = sectionDoc.getPage(0).getSize();
+    assert.deepEqual([Math.round(width), Math.round(height)], [420, 560], `${innerName} 页面尺寸不对`);
+    assert.equal(sectionDoc.getTitle(), `bookmark-source_按书签拆分 · ${expectedTitles[k]}`, `${innerName} 标题不对`);
+    assert.equal(sectionDoc.catalog.get(PDFLib.PDFName.of('Outlines')), undefined, '免费版不应写入原书签');
+  }
+  const freeBookmarkToast = await evaluate(`[...document.querySelectorAll('.toast.is-success:not(.is-leaving) .toast-message')].pop()?.textContent || ''`);
+  assert.match(freeBookmarkToast, /已按书签拆出 10 份 PDF（\d+(\.\d+)? (KB|MB)）/);
+  console.log('✓ 免费版书签拆分：取消 2 份后导出 10 个 PDF（前置页 + 第1-9章），文件名用章节标题、页数与标题正确、未写入原书签');
+
+  // 全选回到 12 份 → 再次触发免费限制
+  const reselectAll = await evaluate(`(() => {
+    document.getElementById('bookmark-select-all').click();
+    const hintEl = document.getElementById('bookmark-hint');
+    return {
+      checkedCount: [...document.querySelectorAll('.bookmark-item input')].filter((input) => input.checked).length,
+      exportDisabled: document.getElementById('export-btn').disabled,
+      bookmarkHint: hintEl.hidden ? '' : hintEl.textContent,
+      upsellHidden: document.getElementById('bookmark-upsell-btn').hidden,
+    };
+  })()`);
+  assert.equal(reselectAll.checkedCount, 12);
+  assert.equal(reselectAll.exportDisabled, true);
+  assert.match(reselectAll.bookmarkHint, /免费版一次最多拆 10 份/);
+  assert.equal(reselectAll.upsellHidden, false);
+
+  // 移动端宽度：书签面板与 Pro 弹窗不溢出
+  await setViewport(390, 844, { mobile: true, scale: 2 });
+  await sleep(280);
+  const mobileBookmark = await evaluate(`(() => ({
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+    items: document.querySelectorAll('.bookmark-item').length,
+    sidebarPos: getComputedStyle(document.querySelector('.sidebar')).position,
+  }))()`);
+  assert.ok(mobileBookmark.overflow <= 1, `移动端书签模式横向溢出 ${mobileBookmark.overflow}px`);
+  assert.equal(mobileBookmark.items, 12);
+  await evaluate('window.scrollTo(0, 0)');
+  await evaluate(`document.querySelectorAll('.toast-close').forEach((btn) => btn.click())`);
+  await sleep(240);
+  await evaluate(`document.getElementById('pro-btn').click()`);
+  await sleep(260);
+  const mobileProModal = await evaluate(`(() => {
+    const card = document.querySelector('.pro-modal-card').getBoundingClientRect();
+    const overlay = document.getElementById('pro-modal');
+    return {
+      hidden: overlay.hidden,
+      left: card.left,
+      right: card.right,
+      top: card.top,
+      bottom: card.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  })()`);
+  assert.equal(mobileProModal.hidden, false);
+  assert.ok(mobileProModal.left >= 0 && mobileProModal.right <= mobileProModal.viewportWidth + 0.5, '移动端 Pro 弹窗超出视口宽度');
+  assert.ok(mobileProModal.top >= -0.5 && mobileProModal.bottom <= mobileProModal.viewportHeight + 0.5, '移动端 Pro 弹窗超出视口高度');
+  assert.ok(mobileProModal.overflow <= 1, `移动端 Pro 弹窗打开后横向溢出 ${mobileProModal.overflow}px`);
+  await screenshot('17-pro-modal-mobile.png');
+  await evaluate(`document.getElementById('pro-modal-close').click()`);
+  await setViewport(1440, 1000);
+  await sleep(240);
+  await evaluate('window.scrollTo(0, 0)');
+  console.log('✓ 390px 移动端：书签面板正常、Pro 弹窗完整落在视口内，已截图 17-pro-modal-mobile.png');
+
+  // Pro 解锁与保留原书签（需要本机 .license-keys 私钥签发测试授权码；没有则跳过）
+  const proCode = await createProLicense('E2E 测试');
+  if (!proCode) {
+    console.log('  （未找到 .license-keys/private-key.jwk.json，跳过 Pro 解锁与保留书签相关断言）');
+  } else {
+    await evaluate(`document.getElementById('pro-btn').click()`);
+    await sleep(200);
+    await evaluate(`(() => {
+      const input = document.getElementById('license-input');
+      input.value = 'PSPRO1.not-a-real-code';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('license-activate-btn').click();
+    })()`);
+    await waitFor('无效授权码错误提示', async () => {
+      return evaluate(`!document.getElementById('license-error').hidden && /格式|无效/.test(document.getElementById('license-error').textContent)`);
+    }, 5000, 60);
+    const badLicenseState = await evaluate(`(() => ({
+      error: document.getElementById('license-error').textContent,
+      proLabel: document.getElementById('pro-btn-label').textContent,
+      activeBoxHidden: document.getElementById('pro-active-box').hidden,
+      stored: localStorage.getItem('pdf-slicer.pro.license'),
+      activateDisabled: document.getElementById('license-activate-btn').disabled,
+    }))()`);
+    assert.match(badLicenseState.error, /格式不正确/);
+    assert.equal(badLicenseState.proLabel, '解锁 Pro');
+    assert.equal(badLicenseState.activeBoxHidden, true);
+    assert.equal(badLicenseState.stored, null);
+    assert.equal(badLicenseState.activateDisabled, false);
+
+    const wrappedCode = `  ${proCode.slice(0, 46)}\n${proCode.slice(46)}  `;
+    await evaluate(`(() => {
+      const input = document.getElementById('license-input');
+      input.value = ${JSON.stringify(wrappedCode)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('license-activate-btn').click();
+    })()`);
+    await waitFor('Pro 激活完成', async () => {
+      return evaluate(`document.getElementById('pro-btn').classList.contains('is-active')
+        && document.getElementById('pro-btn-label').textContent === 'Pro 已激活'
+        && !document.getElementById('pro-active-box').hidden
+        && document.getElementById('license-input').value === ''`);
+    }, 10000, 80);
+    const proActiveState = await evaluate(`(() => ({
+      label: document.getElementById('pro-btn-label').textContent,
+      activeSub: document.getElementById('pro-active-sub').textContent,
+      activateBoxHidden: document.getElementById('pro-activate-box').hidden,
+      activeBoxHidden: document.getElementById('pro-active-box').hidden,
+      licenseErrorHidden: document.getElementById('license-error').hidden,
+      stored: localStorage.getItem('pdf-slicer.pro.license'),
+      activateDisabled: document.getElementById('license-activate-btn').disabled,
+      toast: [...document.querySelectorAll('.toast.is-success:not(.is-leaving) .toast-message')].pop()?.textContent || '',
+      modalHidden: document.getElementById('pro-modal').hidden,
+    }))()`);
+    assert.equal(proActiveState.label, 'Pro 已激活');
+    assert.match(proActiveState.activeSub, /授权给 E2E 测试.*签发于 2026-12-26.*永久有效/);
+    assert.equal(proActiveState.activateBoxHidden, true);
+    assert.equal(proActiveState.activeBoxHidden, false);
+    assert.equal(proActiveState.licenseErrorHidden, true);
+    assert.equal(proActiveState.stored, proCode);
+    assert.equal(proActiveState.activateDisabled, false);
+    assert.match(proActiveState.toast, /Pro 已激活：E2E 测试/);
+    assert.equal(proActiveState.modalHidden, false);
+    await evaluate(`document.getElementById('pro-modal-close').click()`);
+    await waitFor('Pro 弹窗关闭', async () => evaluate(`document.getElementById('pro-modal').hidden`), 3000, 50);
+    await sleep(260);
+
+    const proPanel = await evaluate(`(() => {
+      const hintEl = document.getElementById('bookmark-hint');
+      return {
+        keepOutline: document.getElementById('bookmark-keep-outline').checked,
+        summary: document.getElementById('bookmark-summary').textContent,
+        label: document.getElementById('export-btn-label').textContent,
+        exportDisabled: document.getElementById('export-btn').disabled,
+        bookmarkHint: hintEl.hidden ? '' : hintEl.textContent,
+        upsellHidden: document.getElementById('bookmark-upsell-btn').hidden,
+      };
+    })()`);
+    assert.equal(proPanel.keepOutline, true, '激活 Pro 后应默认勾选保留原书签');
+    assert.equal(proPanel.summary, '已选 12 / 共 12 份');
+    assert.equal(proPanel.label, '导出 12 份 ZIP');
+    assert.equal(proPanel.exportDisabled, false);
+    assert.equal(proPanel.bookmarkHint, '');
+    assert.equal(proPanel.upsellHidden, true);
+    await evaluate(`(() => {
+      document.querySelectorAll('.toast-close').forEach((btn) => btn.click());
+      const sidebar = document.querySelector('.sidebar');
+      sidebar.scrollTop = sidebar.scrollHeight;
+    })()`);
+    await sleep(280);
+    await screenshot('16-bookmark-pro.png');
+    console.log('✓ Pro 激活：无效授权码被拒绝；正确授权码可激活并写入 localStorage，书签面板解锁 12 份并默认保留原书签，已截图 16-bookmark-pro.png');
+
+    // Pro：二级目录 / 全部层级
+    await evaluate(`(() => {
+      const select = document.getElementById('bookmark-depth');
+      select.value = '2';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(180);
+    const depth2 = await evaluate(`(() => ({
+      depth: document.getElementById('bookmark-depth').value,
+      items: [...document.querySelectorAll('.bookmark-item')].map((el) => ({
+        title: el.querySelector('.bookmark-item-title').textContent,
+        meta: el.querySelector('.bookmark-item-meta').textContent,
+        checked: el.querySelector('input').checked,
+      })),
+      summary: document.getElementById('bookmark-summary').textContent,
+      label: document.getElementById('export-btn-label').textContent,
+      exportDisabled: document.getElementById('export-btn').disabled,
+    }))()`);
+    assert.equal(depth2.depth, '2');
+    assert.equal(depth2.items.length, 15);
+    assert.deepEqual(depth2.items.slice(0, 5), [
+      { title: '前置页', meta: '第 1 页', checked: true },
+      { title: '第1章 函数与极限', meta: '第 2 页', checked: true },
+      { title: '1.2 极限', meta: '第 3 页', checked: true },
+      { title: '1.3 连续', meta: '第 4-5 页 · 2 页', checked: true },
+      { title: '第2章 导数/微分', meta: '第 6 页', checked: true },
+    ]);
+    assert.ok(!depth2.items.some((item) => item.title === '1.1 函数'), '同页子书签不应单独成册');
+    assert.ok(!depth2.items.some((item) => item.title === '1.3.1 闭区间定理'), '二级目录不应包含三级书签');
+    assert.equal(depth2.summary, '已选 15 / 共 15 份');
+    assert.equal(depth2.label, '导出 15 份 ZIP');
+    assert.equal(depth2.exportDisabled, false);
+
+    await evaluate(`(() => {
+      const select = document.getElementById('bookmark-depth');
+      select.value = '0';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(180);
+    const depthAll = await evaluate(`(() => ({
+      depth: document.getElementById('bookmark-depth').value,
+      items: [...document.querySelectorAll('.bookmark-item')].map((el) => ({
+        title: el.querySelector('.bookmark-item-title').textContent,
+        meta: el.querySelector('.bookmark-item-meta').textContent,
+      })),
+      summary: document.getElementById('bookmark-summary').textContent,
+    }))()`);
+    assert.equal(depthAll.depth, '0');
+    assert.equal(depthAll.items.length, 16);
+    const sub3 = depthAll.items.findIndex((item) => item.title === '1.3.1 闭区间定理');
+    assert.ok(sub3 > 0);
+    assert.deepEqual(depthAll.items[sub3 - 1], { title: '1.3 连续', meta: '第 4 页' });
+    assert.deepEqual(depthAll.items[sub3], { title: '1.3.1 闭区间定理', meta: '第 5 页' });
+    assert.equal(depthAll.summary, '已选 16 / 共 16 份');
+    console.log('✓ Pro 层级选项：二级目录得到 15 份（同页书签去重、不含三级），全部层级得到 16 份（三级书签「1.3.1 闭区间定理」单独成册）');
+
+    // 回到一级目录，12 份带原书签导出
+    await evaluate(`(() => {
+      const select = document.getElementById('bookmark-depth');
+      select.value = '1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(180);
+    const backToDepth1 = await evaluate(`(() => ({
+      items: document.querySelectorAll('.bookmark-item').length,
+      label: document.getElementById('export-btn-label').textContent,
+      keepOutline: document.getElementById('bookmark-keep-outline').checked,
+    }))()`);
+    assert.equal(backToDepth1.items, 12);
+    assert.equal(backToDepth1.label, '导出 12 份 ZIP');
+    assert.equal(backToDepth1.keepOutline, true);
+
+    await clearDownloads(DOWNLOAD_DIR);
+    await evaluate(`document.getElementById('export-btn').click()`);
+    await waitForExportDone();
+    const proZipPath = path.join(DOWNLOAD_DIR, bookmarkZipName);
+    const proZipBytes = await readDownloaded(DOWNLOAD_DIR, bookmarkZipName);
+    assert.match(execFileSync('unzip', ['-t', proZipPath], { encoding: 'utf8' }), /No errors detected/);
+    const proUnzipped = fflate.unzipSync(new Uint8Array(proZipBytes));
+    const expectedProBookmarkNames = [
+      '00_前置页.pdf',
+      '01_第1章 函数与极限.pdf',
+      '02_第2章 导数_微分.pdf',
+      '03_第3章 微分中值定理.pdf',
+      '04_第4章 不定积分.pdf',
+      '05_第5章 定积分.pdf',
+      '06_第6章 微分方程.pdf',
+      '07_第7章 向量代数.pdf',
+      '08_第8章 空间解析几何.pdf',
+      '09_第9章 多元函数.pdf',
+      '10_第10章 重积分.pdf',
+      '11_第11章 无穷级数.pdf',
+    ];
+    assert.deepEqual(Object.keys(proUnzipped).sort(), [...expectedProBookmarkNames].sort());
+    for (const [k, innerName] of expectedProBookmarkNames.entries()) {
+      const sectionDoc = await PDFDocument.load(proUnzipped[innerName]);
+      assert.equal(sectionDoc.getPageCount(), expectedSectionPages[k], `${innerName} 页数不对`);
+      assert.equal(sectionDoc.getTitle(), `bookmark-source_按书签拆分 · ${expectedTitles[k]}`, `${innerName} 标题不对`);
+    }
+    const firstChapterDoc = await PDFDocument.load(proUnzipped['01_第1章 函数与极限.pdf']);
+    assert.deepEqual(readPdfOutline(firstChapterDoc), {
+      count: 5,
+      items: [
+        {
+          title: '第1章 函数与极限',
+          pageIndex: 0,
+          children: [
+            { title: '1.1 函数', pageIndex: 0, children: [] },
+            { title: '1.2 极限', pageIndex: 1, children: [] },
+            {
+              title: '1.3 连续',
+              pageIndex: 2,
+              children: [{ title: '1.3.1 闭区间定理', pageIndex: 3, children: [] }],
+            },
+          ],
+        },
+      ],
+    });
+    const secondChapterDoc = await PDFDocument.load(proUnzipped['02_第2章 导数_微分.pdf']);
+    assert.deepEqual(readPdfOutline(secondChapterDoc), {
+      count: 2,
+      items: [
+        {
+          title: '第2章 导数/微分',
+          pageIndex: 0,
+          children: [{ title: '2.1 导数概念', pageIndex: 1, children: [] }],
+        },
+      ],
+    });
+    const prefaceDoc = await PDFDocument.load(proUnzipped['00_前置页.pdf']);
+    assert.equal(readPdfOutline(prefaceDoc), null, '前置页没有书签，不应写入 /Outlines');
+    const proBookmarkToast = await evaluate(`[...document.querySelectorAll('.toast.is-success:not(.is-leaving) .toast-message')].pop()?.textContent || ''`);
+    assert.match(proBookmarkToast, /已按书签拆出 12 份 PDF，已保留原书签（\d+(\.\d+)? (KB|MB)）/);
+    console.log('✓ Pro 书签拆分导出：12 个 PDF，文件名/页数/标题正确；每份都保留区间内原书签（含三级嵌套、页码已换算），前置页不写空大纲');
+
+    // 刷新后从 localStorage 恢复 Pro；移除授权后回到免费版
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitFor('刷新后恢复 Pro 状态', async () => {
+      return evaluate(`document.readyState === 'complete'
+        && document.getElementById('pro-btn').classList.contains('is-active')
+        && document.getElementById('pro-btn-label').textContent === 'Pro 已激活'
+        && localStorage.getItem('pdf-slicer.pro.license') === ${JSON.stringify(proCode)}`);
+    }, 15000, 100);
+    await evaluate(`document.getElementById('pro-btn').click()`);
+    await sleep(200);
+    const restoredPro = await evaluate(`(() => ({
+      activeBoxHidden: document.getElementById('pro-active-box').hidden,
+      activeSub: document.getElementById('pro-active-sub').textContent,
+      activateBoxHidden: document.getElementById('pro-activate-box').hidden,
+    }))()`);
+    assert.equal(restoredPro.activeBoxHidden, false);
+    assert.match(restoredPro.activeSub, /授权给 E2E 测试/);
+    assert.equal(restoredPro.activateBoxHidden, true);
+    await evaluate(`document.getElementById('license-remove-btn').click()`);
+    await waitFor('移除本机授权', async () => {
+      return evaluate(`!document.getElementById('pro-btn').classList.contains('is-active')
+        && document.getElementById('pro-btn-label').textContent === '解锁 Pro'
+        && localStorage.getItem('pdf-slicer.pro.license') === null`);
+    }, 5000, 60);
+    const afterRemove = await evaluate(`(() => ({
+      label: document.getElementById('pro-btn-label').textContent,
+      activeBoxHidden: document.getElementById('pro-active-box').hidden,
+      activateBoxHidden: document.getElementById('pro-activate-box').hidden,
+      stored: localStorage.getItem('pdf-slicer.pro.license'),
+      toast: [...document.querySelectorAll('.toast.is-info:not(.is-leaving) .toast-message')].pop()?.textContent || '',
+    }))()`);
+    assert.equal(afterRemove.label, '解锁 Pro');
+    assert.equal(afterRemove.activeBoxHidden, true);
+    assert.equal(afterRemove.activateBoxHidden, false);
+    assert.equal(afterRemove.stored, null);
+    assert.match(afterRemove.toast, /已移除本机的 Pro 授权/);
+    await evaluate(`document.getElementById('pro-modal-close').click()`);
+    await sleep(180);
+    console.log('✓ 刷新页面后 Pro 授权可从 localStorage 恢复；移除本机授权后回到免费状态');
+  }
 
   // ---------- 可选：用一份真实的对开扫描 PDF 做回归（设置 PDF_SLICER_REAL_PDF 才运行） ----------
   if (process.env.PDF_SLICER_REAL_PDF) {
