@@ -1779,9 +1779,9 @@ async function main() {
   assert.equal(bookmarkFree.items[11].meta, '第 16 页');
   assert.ok(bookmarkFree.items.every((item) => item.checked));
   assert.equal(bookmarkFree.filename, 'bookmark-source_按书签拆分');
-  assert.equal(bookmarkFree.ext, '.zip');
-  assert.equal(bookmarkFree.label, '导出 12 份 ZIP');
-  assert.match(bookmarkFree.exportHint, /每个勾选的章节生成一份 PDF（文件名用章节标题）/);
+  assert.equal(bookmarkFree.ext, '.pdf');
+  assert.equal(bookmarkFree.label, '导出 12 份 PDF');
+  assert.match(bookmarkFree.exportHint, /每个勾选的章节生成一份独立 PDF（文件名用章节标题）/);
   assert.equal(bookmarkFree.summary, '已选 12 / 共 12 份');
   assert.match(bookmarkFree.bookmarkHint, /免费版一次最多拆 10 份（当前已选 12 份）/);
   assert.equal(bookmarkFree.upsellHidden, false);
@@ -1866,7 +1866,7 @@ async function main() {
   })()`);
   assert.equal(freeTen.checkedCount, 10);
   assert.equal(freeTen.summary, '已选 10 / 共 12 份');
-  assert.equal(freeTen.label, '导出 10 份 ZIP');
+  assert.equal(freeTen.label, '导出 10 份 PDF');
   assert.equal(freeTen.exportDisabled, false);
   assert.equal(freeTen.bookmarkHint, '');
   assert.equal(freeTen.upsellHidden, true);
@@ -1874,11 +1874,6 @@ async function main() {
   await clearDownloads(DOWNLOAD_DIR);
   await evaluate(`document.getElementById('export-btn').click()`);
   await waitForExportDone();
-  const bookmarkZipName = 'bookmark-source_按书签拆分.zip';
-  const freeZipPath = path.join(DOWNLOAD_DIR, bookmarkZipName);
-  const freeZipBytes = await readDownloaded(DOWNLOAD_DIR, bookmarkZipName);
-  assert.match(execFileSync('unzip', ['-t', freeZipPath], { encoding: 'utf8' }), /No errors detected/);
-  const freeUnzipped = fflate.unzipSync(new Uint8Array(freeZipBytes));
   const expectedFreeBookmarkNames = [
     '00_前置页.pdf',
     '01_第1章 函数与极限.pdf',
@@ -1891,7 +1886,10 @@ async function main() {
     '08_第8章 空间解析几何.pdf',
     '09_第9章 多元函数.pdf',
   ];
-  assert.deepEqual(Object.keys(freeUnzipped).sort(), [...expectedFreeBookmarkNames].sort());
+  for (const innerName of expectedFreeBookmarkNames) await readDownloaded(DOWNLOAD_DIR, innerName);
+  const freeDownloaded = (await fsp.readdir(DOWNLOAD_DIR)).sort();
+  assert.deepEqual(freeDownloaded.filter((name) => /\.zip$/i.test(name)), [], '书签拆分不应再打包 ZIP');
+  assert.deepEqual(freeDownloaded, [...expectedFreeBookmarkNames].sort(), '下载目录应正好是 10 份独立 PDF');
   const expectedSectionPages = [1, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1];
   const expectedTitles = [
     '前置页',
@@ -1908,7 +1906,7 @@ async function main() {
     '第11章 无穷级数',
   ];
   for (const [k, innerName] of expectedFreeBookmarkNames.entries()) {
-    const sectionDoc = await PDFDocument.load(freeUnzipped[innerName]);
+    const sectionDoc = await PDFDocument.load(await fsp.readFile(path.join(DOWNLOAD_DIR, innerName)));
     assert.equal(sectionDoc.getPageCount(), expectedSectionPages[k], `${innerName} 页数不对`);
     const { width, height } = sectionDoc.getPage(0).getSize();
     assert.deepEqual([Math.round(width), Math.round(height)], [420, 560], `${innerName} 页面尺寸不对`);
@@ -1916,8 +1914,8 @@ async function main() {
     assert.equal(sectionDoc.catalog.get(PDFLib.PDFName.of('Outlines')), undefined, '免费版不应写入原书签');
   }
   const freeBookmarkToast = await evaluate(`[...document.querySelectorAll('.toast.is-success:not(.is-leaving) .toast-message')].pop()?.textContent || ''`);
-  assert.match(freeBookmarkToast, /已按书签拆出 10 份 PDF（\d+(\.\d+)? (KB|MB)）/);
-  console.log('✓ 免费版书签拆分：取消 2 份后导出 10 个 PDF（前置页 + 第1-9章），文件名用章节标题、页数与标题正确、未写入原书签');
+  assert.match(freeBookmarkToast, /已按书签拆出 10 份 PDF（\d+(\.\d+)? (KB|MB)），正在逐份下载/);
+  console.log('✓ 免费版书签拆分：取消 2 份后直接下载 10 份 PDF（前置页 + 第1-9章，无 ZIP 产物），文件名用章节标题、页数与标题正确、未写入原书签');
 
   // 全选回到 12 份 → 再次触发免费限制
   const reselectAll = await evaluate(`(() => {
@@ -2054,7 +2052,7 @@ async function main() {
     })()`);
     assert.equal(proPanel.keepOutline, true, '激活 Pro 后应默认勾选保留原书签');
     assert.equal(proPanel.summary, '已选 12 / 共 12 份');
-    assert.equal(proPanel.label, '导出 12 份 ZIP');
+    assert.equal(proPanel.label, '导出 12 份 PDF');
     assert.equal(proPanel.exportDisabled, false);
     assert.equal(proPanel.bookmarkHint, '');
     assert.equal(proPanel.upsellHidden, true);
@@ -2097,7 +2095,7 @@ async function main() {
     assert.ok(!depth2.items.some((item) => item.title === '1.1 函数'), '同页子书签不应单独成册');
     assert.ok(!depth2.items.some((item) => item.title === '1.3.1 闭区间定理'), '二级目录不应包含三级书签');
     assert.equal(depth2.summary, '已选 15 / 共 15 份');
-    assert.equal(depth2.label, '导出 15 份 ZIP');
+    assert.equal(depth2.label, '导出 15 份 PDF');
     assert.equal(depth2.exportDisabled, false);
 
     await evaluate(`(() => {
@@ -2136,16 +2134,12 @@ async function main() {
       keepOutline: document.getElementById('bookmark-keep-outline').checked,
     }))()`);
     assert.equal(backToDepth1.items, 12);
-    assert.equal(backToDepth1.label, '导出 12 份 ZIP');
+    assert.equal(backToDepth1.label, '导出 12 份 PDF');
     assert.equal(backToDepth1.keepOutline, true);
 
     await clearDownloads(DOWNLOAD_DIR);
     await evaluate(`document.getElementById('export-btn').click()`);
     await waitForExportDone();
-    const proZipPath = path.join(DOWNLOAD_DIR, bookmarkZipName);
-    const proZipBytes = await readDownloaded(DOWNLOAD_DIR, bookmarkZipName);
-    assert.match(execFileSync('unzip', ['-t', proZipPath], { encoding: 'utf8' }), /No errors detected/);
-    const proUnzipped = fflate.unzipSync(new Uint8Array(proZipBytes));
     const expectedProBookmarkNames = [
       '00_前置页.pdf',
       '01_第1章 函数与极限.pdf',
@@ -2160,13 +2154,17 @@ async function main() {
       '10_第10章 重积分.pdf',
       '11_第11章 无穷级数.pdf',
     ];
-    assert.deepEqual(Object.keys(proUnzipped).sort(), [...expectedProBookmarkNames].sort());
+    for (const innerName of expectedProBookmarkNames) await readDownloaded(DOWNLOAD_DIR, innerName);
+    const proDownloaded = (await fsp.readdir(DOWNLOAD_DIR)).sort();
+    assert.deepEqual(proDownloaded.filter((name) => /\.zip$/i.test(name)), [], 'Pro 书签拆分同样不打包 ZIP');
+    assert.deepEqual(proDownloaded, [...expectedProBookmarkNames].sort(), '下载目录应正好是 12 份独立 PDF');
+    const readProPdf = async (name) => PDFDocument.load(await fsp.readFile(path.join(DOWNLOAD_DIR, name)));
     for (const [k, innerName] of expectedProBookmarkNames.entries()) {
-      const sectionDoc = await PDFDocument.load(proUnzipped[innerName]);
+      const sectionDoc = await readProPdf(innerName);
       assert.equal(sectionDoc.getPageCount(), expectedSectionPages[k], `${innerName} 页数不对`);
       assert.equal(sectionDoc.getTitle(), `bookmark-source_按书签拆分 · ${expectedTitles[k]}`, `${innerName} 标题不对`);
     }
-    const firstChapterDoc = await PDFDocument.load(proUnzipped['01_第1章 函数与极限.pdf']);
+    const firstChapterDoc = await readProPdf('01_第1章 函数与极限.pdf');
     assert.deepEqual(readPdfOutline(firstChapterDoc), {
       count: 5,
       items: [
@@ -2185,7 +2183,7 @@ async function main() {
         },
       ],
     });
-    const secondChapterDoc = await PDFDocument.load(proUnzipped['02_第2章 导数_微分.pdf']);
+    const secondChapterDoc = await readProPdf('02_第2章 导数_微分.pdf');
     assert.deepEqual(readPdfOutline(secondChapterDoc), {
       count: 2,
       items: [
@@ -2196,11 +2194,11 @@ async function main() {
         },
       ],
     });
-    const prefaceDoc = await PDFDocument.load(proUnzipped['00_前置页.pdf']);
+    const prefaceDoc = await readProPdf('00_前置页.pdf');
     assert.equal(readPdfOutline(prefaceDoc), null, '前置页没有书签，不应写入 /Outlines');
     const proBookmarkToast = await evaluate(`[...document.querySelectorAll('.toast.is-success:not(.is-leaving) .toast-message')].pop()?.textContent || ''`);
-    assert.match(proBookmarkToast, /已按书签拆出 12 份 PDF，已保留原书签（\d+(\.\d+)? (KB|MB)）/);
-    console.log('✓ Pro 书签拆分导出：12 个 PDF，文件名/页数/标题正确；每份都保留区间内原书签（含三级嵌套、页码已换算），前置页不写空大纲');
+    assert.match(proBookmarkToast, /已按书签拆出 12 份 PDF，已保留原书签（\d+(\.\d+)? (KB|MB)），正在逐份下载/);
+    console.log('✓ Pro 书签拆分导出：直接下载 12 份 PDF（无 ZIP），文件名/页数/标题正确；每份都保留区间内原书签（含三级嵌套、页码已换算），前置页不写空大纲');
 
     // 刷新后从 localStorage 恢复 Pro；移除授权后回到免费版
     await cdp.send('Page.reload', { ignoreCache: true });

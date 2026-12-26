@@ -7,8 +7,8 @@
  *   3. 导出时用 pdf-lib 复制页面，生成新 PDF；拆分模式用 fflate 打成 ZIP
  *   4. 开启「每页左右切成两页」时，按 CropBox / 旋转角算出视觉左右两半，
  *      用 pdf-lib embedPage 做矢量裁剪后分别嵌入新页面
- *   5. 书签拆分模式：PDF.js 读取目录书签并换算页码 → 按章节拆成多份 PDF
- *      打包成 ZIP（文件名用章节标题）；Pro 可拆二级 / 全部层级并保留原书签
+ *   5. 书签拆分模式：PDF.js 读取目录书签并换算页码 → 按章节拆成多份 PDF，
+ *      逐份直接下载（文件名用章节标题）；Pro 可拆二级 / 全部层级并保留原书签
  */
 (function () {
   'use strict';
@@ -274,14 +274,16 @@
   }
 
   function clearLastDownload() {
-    if (state.lastDownload) {
+    if (!state.lastDownload) return;
+    const items = Array.isArray(state.lastDownload.files) ? state.lastDownload.files : [state.lastDownload];
+    for (const item of items) {
       try {
-        URL.revokeObjectURL(state.lastDownload.url);
+        URL.revokeObjectURL(item.url);
       } catch {
         /* ignore */
       }
-      state.lastDownload = null;
     }
+    state.lastDownload = null;
   }
 
   function triggerDownload(url, filename) {
@@ -335,18 +337,18 @@
     els.exportBtn.classList.toggle('is-busy', busy);
     els.exportBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
     if (state.exporting) {
-      els.exportBtnLabel.textContent = isBookmark ? '正在拆分打包…' : split ? '正在打包…' : '正在导出…';
+      els.exportBtnLabel.textContent = isBookmark ? '正在拆分 PDF…' : split ? '正在打包…' : '正在导出…';
     } else if (state.splitWorking) {
       els.exportBtnLabel.textContent = '正在识别中缝…';
     } else if (isBookmark) {
       const n = bookmarkInfo ? bookmarkInfo.selectedSections.length : 0;
-      els.exportBtnLabel.textContent = n > 0 ? `导出 ${n} 份 ZIP` : '按书签拆分 ZIP';
+      els.exportBtnLabel.textContent = n > 0 ? `导出 ${n} 份 PDF` : '按书签导出 PDF';
     } else if (split) {
       els.exportBtnLabel.textContent = '打包导出 ZIP';
     } else {
       els.exportBtnLabel.textContent = cut && count > 0 ? `导出 ${outCount} 页 PDF` : '导出新 PDF';
     }
-    els.filenameExt.textContent = split || isBookmark ? '.zip' : '.pdf';
+    els.filenameExt.textContent = split ? '.zip' : '.pdf';
     if (isBookmark) {
       const status = state.bookmark.status;
       els.exportHint.textContent = status === 'loading'
@@ -355,7 +357,7 @@
           ? '这份 PDF 没有目录书签，无法按书签拆分。'
           : status === 'error'
             ? '读取目录书签失败，可以换一个文件再试。'
-            : '每个勾选的章节生成一份 PDF（文件名用章节标题），再打包成一个 ZIP。';
+            : '每个勾选的章节生成一份独立 PDF（文件名用章节标题），逐份直接下载；浏览器询问时请允许下载多个文件。';
     } else if (split) {
       els.exportHint.textContent = cut
         ? '每页的左、右两半各生成一个独立 PDF，再打包成一个 ZIP 压缩包。'
@@ -1607,12 +1609,13 @@
 
     state.exporting = true;
     syncExportUI();
-    showBusy('正在按书签拆分并打包…', `共 ${selectedSections.length} 份 PDF，请稍候`);
+    showBusy('正在按书签拆分…', `共 ${selectedSections.length} 份 PDF，请稍候`);
     await yieldToBrowser();
 
     try {
       const source = await PDFLib.PDFDocument.load(state.buffer, { updateMetadata: false });
-      const entries = {};
+      const files = [];
+      let totalBytes = 0;
       for (let i = 0; i < selectedSections.length; i += 1) {
         const section = selectedSections[i];
         const out = await PDFLib.PDFDocument.create();
@@ -1633,30 +1636,43 @@
         const label = PdfPro.sectionLabel(section);
         stampOutput(out, `${base} · ${label}`, source);
         const bytes = await out.save({ useObjectStreams: true });
-        entries[filenames[i]] = [bytes, { level: 0 }];
+        files.push({ blob: new Blob([bytes], { type: 'application/pdf' }), filename: filenames[i] });
+        totalBytes += bytes.length;
         if (i % 4 === 3 && i + 1 < selectedSections.length) {
-          showBusy('正在按书签拆分并打包…', `已完成 ${i + 1} / ${selectedSections.length} 份`);
+          showBusy('正在按书签拆分…', `已完成 ${i + 1} / ${selectedSections.length} 份`);
           await yieldToBrowser();
         }
       }
-      const zipped = fflateLib.zipSync(entries, { level: 0 });
-      const blob = new Blob([zipped], { type: 'application/zip' });
-      const filename = `${base}.zip`;
-      const url = URL.createObjectURL(blob);
+
+      // 不打包 ZIP：每份 PDF 直接下载（间隔一小段时间，让浏览器逐个接收）
+      const downloads = files.map((file) => ({ url: URL.createObjectURL(file.blob), filename: file.filename }));
       clearToasts();
       clearLastDownload();
-      state.lastDownload = { url, filename };
-      triggerDownload(url, filename);
+      state.lastDownload = { files: downloads };
+      for (let i = 0; i < downloads.length; i += 1) {
+        triggerDownload(downloads[i].url, downloads[i].filename);
+        if (i + 1 < downloads.length) {
+          await new Promise((resolve) => window.setTimeout(resolve, 140));
+        }
+      }
       const outlineNote = keepOutline ? '，已保留原书签' : '';
-      showToast(`已按书签拆出 ${selectedSections.length} 份 PDF${outlineNote}（${formatBytes(blob.size)}）`, 'success', {
-        duration: 8000,
-        action: {
-          label: '再次下载',
-          onClick: () => {
-            if (state.lastDownload && state.lastDownload.url === url) triggerDownload(url, filename);
+      showToast(
+        `已按书签拆出 ${selectedSections.length} 份 PDF${outlineNote}（${formatBytes(totalBytes)}），正在逐份下载；如浏览器询问是否允许下载多个文件，请点「允许」。`,
+        'success',
+        {
+          duration: 9000,
+          action: {
+            label: '再次下载',
+            onClick: () => {
+              if (state.lastDownload && state.lastDownload.files === downloads) {
+                downloads.forEach((file, index) => {
+                  window.setTimeout(() => triggerDownload(file.url, file.filename), index * 140);
+                });
+              }
+            },
           },
         },
-      });
+      );
     } catch (err) {
       console.error('[pdf-slicer] 按书签拆分失败', err);
       const raw = String((err && err.message) || '');

@@ -1,6 +1,6 @@
 {
   "name": "pdf-slicer",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "license": "MIT",
   "description": "PDF 页面截取器：在浏览器本地挑选页面合并 / 逐页导出，支持左右对开切分与按目录书签自动拆分（Pro）",
