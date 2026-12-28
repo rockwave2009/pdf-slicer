@@ -344,6 +344,7 @@ pdf-slicer/
 ├── README.md
 ├── LICENSE                    # 自定义许可：个人非商业免费，商业用途需授权（v1.3.0 起）
 ├── COMMERCIAL.md              # 商业授权 / 桌面版 license / 按次代处理 / 定制开发模板
+├── marketing/                 # 发布物料：闲鱼文案、小红书/抖音脚本、发布清单、买家说明（含待填链接占位）
 ├── .gitignore
 ├── .run/server.pid            # 运行时生成：第一行 PID、第二行端口
 ├── public/
